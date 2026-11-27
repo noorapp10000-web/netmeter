@@ -64,7 +64,7 @@ fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askLocation: () -> Uni
             } else {
                 when (tab) {
                     0 -> Overview(vm, askLocation, goNetworks = { tab = 1 }, goApps = { tab = 2 })
-                    1 -> NetworksTab(vm, open = { k -> vm.setNet(k); tab = 2 })
+                    1 -> NetworksTab(vm, open = { k -> vm.chooseNet(k); tab = 2 })
                     else -> AppsTab(vm)
                 }
             }
@@ -129,7 +129,7 @@ fun PeriodBar(vm: MainVM) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(periods) { p ->
                 FilterChip(
-                    selected = vm.period == p, onClick = { vm.setPeriod(p) },
+                    selected = vm.period == p, onClick = { vm.choosePeriod(p) },
                     label = { Text(p.label) }, shape = RoundedCornerShape(14.dp),
                 )
             }
@@ -158,7 +158,7 @@ fun PeriodBar(vm: MainVM) {
                         if (s != null && e != null) {
                             val a = Instant.ofEpochMilli(s).atZone(ZoneOffset.UTC).toLocalDate()
                             val b = Instant.ofEpochMilli(e).atZone(ZoneOffset.UTC).toLocalDate()
-                            vm.setPeriod(Period.Custom(a, b))
+                            vm.choosePeriod(Period.Custom(a, b))
                         }
                         showPicker = false
                     },
@@ -381,7 +381,7 @@ fun Overview(vm: MainVM, askLocation: () -> Unit, goNetworks: () -> Unit, goApps
         }
         item { SectionTitle("Networks", "See all", goNetworks) }
         val tot = d.nets.sumOf { it.total }
-        items(d.nets.take(3)) { n -> NetItem(n, tot) { vm.setNet(n.key); goApps() } }
+        items(d.nets.take(3)) { n -> NetItem(n, tot) { vm.chooseNet(n.key); goApps() } }
         if (d.nets.isEmpty()) item { EmptyNote() }
         item { SectionTitle("Top apps", "See all", goApps) }
         val atot = d.apps.sumOf { it.total }
@@ -426,12 +426,12 @@ fun AppsTab(vm: MainVM) {
         item { PeriodBar(vm) }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { FilterChip(selected = vm.netKey == null, onClick = { vm.setNet(null) }, label = { Text("All networks") }, shape = RoundedCornerShape(14.dp)) }
+                item { FilterChip(selected = vm.netKey == null, onClick = { vm.chooseNet(null) }, label = { Text("All networks") }, shape = RoundedCornerShape(14.dp)) }
                 items(d.nets) { n ->
-                    FilterChip(selected = vm.netKey == n.key, onClick = { vm.setNet(n.key) }, label = { Text(n.name, maxLines = 1) }, shape = RoundedCornerShape(14.dp))
+                    FilterChip(selected = vm.netKey == n.key, onClick = { vm.chooseNet(n.key) }, label = { Text(n.name, maxLines = 1) }, shape = RoundedCornerShape(14.dp))
                 }
                 if (vm.netKey != null && d.nets.none { it.key == vm.netKey }) {
-                    item { FilterChip(selected = true, onClick = { vm.setNet(null) }, label = { Text(Repo.netName(vm.netKey!!)) }, shape = RoundedCornerShape(14.dp)) }
+                    item { FilterChip(selected = true, onClick = { vm.chooseNet(null) }, label = { Text(Repo.netName(vm.netKey!!)) }, shape = RoundedCornerShape(14.dp)) }
                 }
             }
         }

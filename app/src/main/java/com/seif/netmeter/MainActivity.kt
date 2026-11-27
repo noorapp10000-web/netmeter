@@ -58,8 +58,8 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setPeriod(p: Period) { period = p; reload(false) }
-    fun setNet(k: String?) { netKey = k; reload(false) }
+    fun choosePeriod(p: Period) { period = p; reload(false) }
+    fun chooseNet(k: String?) { netKey = k; reload(false) }
 }
 
 class MainActivity : ComponentActivity() {
