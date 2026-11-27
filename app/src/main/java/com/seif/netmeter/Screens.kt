@@ -669,7 +669,7 @@ fun SettingsTab(vm: MainVM) {
         }
         item {
             Column(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(t("Designed and developed by Seif Kamel"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                Text(t("Designed & developed by SEIF KAMEL"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
                 Spacer(Modifier.height(8.dp))
                 if (installMs > 0) {
                     Text(t("Installed on") + ": " + fmtTime(installMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
