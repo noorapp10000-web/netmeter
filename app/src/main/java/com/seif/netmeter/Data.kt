@@ -119,8 +119,11 @@ object Repo {
         return name to icon
     }
 
-    fun load(ctx: Context, from: Long, to: Long, netKey: String?): UiData {
+    fun load(ctx: Context, from0: Long, to: Long, netKey: String?): UiData {
         val db = Db.get(ctx).readableDatabase
+        val sincePref = ctx.getSharedPreferences("nm", Context.MODE_PRIVATE).getLong("since", 0L)
+        val installStart = if (sincePref > 0) java.time.Instant.ofEpochMilli(sincePref).atZone(ZoneId.systemDefault()).toLocalDate().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() else 0L
+        val from = maxOf(from0, installStart)
         val args = arrayOf(from.toString(), to.toString())
         val nets = ArrayList<NetRow>()
         db.rawQuery("SELECT net, SUM(rxb), SUM(txb) FROM usage WHERE ts>=? AND ts<? GROUP BY net", args).use { c ->

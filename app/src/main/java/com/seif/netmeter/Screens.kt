@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import java.time.Instant
 import java.time.ZoneOffset
 
@@ -146,7 +147,17 @@ fun PeriodBar(vm: MainVM) {
         Text(vm.period.title(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (showPicker) {
-        val st = rememberDateRangePickerState()
+        val pctx = LocalContext.current
+        val sinceMs = pctx.getSharedPreferences("nm", android.content.Context.MODE_PRIVATE).getLong("since", 0L)
+        val z = java.time.ZoneId.systemDefault()
+        val installDay = if (sinceMs > 0) Instant.ofEpochMilli(sinceMs).atZone(z).toLocalDate() else java.time.LocalDate.now(z)
+        val minUtc = installDay.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val maxUtc = java.time.LocalDate.now(z).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val st = rememberDateRangePickerState(
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis in minUtc..maxUtc
+            }
+        )
         DatePickerDialog(
             onDismissRequest = { showPicker = false },
             confirmButton = {
