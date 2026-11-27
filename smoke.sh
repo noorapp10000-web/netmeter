@@ -36,6 +36,20 @@ adb shell input swipe $((W/2)) $((H*70/100)) $((W/2)) $((H*20/100)); sleep 1
 adb shell input swipe $((W/2)) $((H*70/100)) $((W/2)) $((H*20/100)); sleep 1
 adb exec-out screencap -p > out/s5_settings_bottom.png
 tap $((W*12/100)) $Y; adb exec-out screencap -p > out/s6_overview2.png
+# Known-transfer accuracy test: 100 MB (104857600 B) and 300 MB from host
+mkdir -p srv && head -c 104857600 /dev/urandom > srv/100.bin && head -c 314572800 /dev/urandom > srv/300.bin
+(cd srv && python3 -m http.server 8000 >/dev/null 2>&1 &)
+sleep 2
+dump() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml | grep -o 'text="[^"]*"' | head -60 | tr '\n' ' '; echo; }
+adb shell input keyevent KEYCODE_HOME; adb shell am start -n $P/.MainActivity; sleep 5
+echo "BEFORE" > out/acc.txt; dump >> out/acc.txt
+adb exec-out screencap -p > out/acc0.png
+adb shell "toybox wget -q -O /dev/null http://10.0.2.2:8000/100.bin" > out/wget1.txt 2>&1
+adb shell "toybox wget -q -O /dev/null http://10.0.2.2:8000/300.bin" > out/wget2.txt 2>&1
+adb shell am start -n $P/.MainActivity; sleep 20
+echo "AFTER_400MB_KNOWN" >> out/acc.txt; dump >> out/acc.txt
+adb exec-out screencap -p > out/acc1.png
+adb shell dumpsys netstats | grep -i "wlan\|ident=" | head -5 >> out/acc.txt
 # open calendar: tap Custom chip area (scrolled row); best effort
 adb shell dumpsys alarm | grep -B1 -A4 $P > out/b_alarm.txt
 adb shell dumpsys notification | grep -A3 "pkg=$P" > out/b_notif.txt
