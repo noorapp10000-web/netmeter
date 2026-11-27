@@ -392,7 +392,7 @@ fun Overview(vm: MainVM, askLocation: () -> Unit, goNetworks: () -> Unit, goApps
 @Composable
 fun EmptyNote() {
     Text(
-        "مفيش استهلاك مسجل في الفترة دي لسه. أسماء الواي فاي بتتسجل من لحظة تسطيب التطبيق. التاريخ القديم بيظهر كبيانات موبايل وخانة واي فاي واحدة مجمعة.",
+        "مفيش استهلاك مسجل في الفترة دي لسه. العداد بيحسب من لحظة تسطيب التطبيق بالظبط.",
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

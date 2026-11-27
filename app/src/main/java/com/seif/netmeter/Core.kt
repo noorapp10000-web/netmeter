@@ -37,7 +37,7 @@ class App : Application() {
     }
 }
 
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "usage.db", null, 1) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "usage2.db", null, 1) {
     override fun onCreate(d: SQLiteDatabase) {
         d.execSQL("CREATE TABLE usage(ts INTEGER NOT NULL, net TEXT NOT NULL, uid INTEGER NOT NULL, rxb INTEGER NOT NULL, txb INTEGER NOT NULL)")
         d.execSQL("CREATE INDEX i_ts ON usage(ts)")
@@ -133,11 +133,10 @@ object Collector {
 
         db.beginTransaction()
         try {
-            if (!p.getBoolean("init", false)) {
-                backfill(nsm, db, now)
+            if (!p.getBoolean("init2", false)) {
                 saveBase(db, T_WIFI, wifi)
                 saveBase(db, T_MOBILE, mob)
-                p.edit().putBoolean("init", true).putLong("since", now).apply()
+                p.edit().putBoolean("init2", true).putLong("since", now).apply()
             } else {
                 val prevWifi = p.getString("lastWifi", "")!!.ifEmpty { NET_WIFI_UNKNOWN }
                 applyDelta(db, T_WIFI, wifi, prevWifi, now)
