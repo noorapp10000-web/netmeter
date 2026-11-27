@@ -43,9 +43,9 @@ fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askLocation: () -> Uni
             if (vm.usageAccess) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceVariant) {
                     val items = listOf(
-                        Triple("Overview", Icons.Rounded.Dashboard, 0),
-                        Triple("Networks", Icons.Rounded.Wifi, 1),
-                        Triple("Apps", Icons.Rounded.Apps, 2),
+                        Triple("الرئيسية", Icons.Rounded.Dashboard, 0),
+                        Triple("الشبكات", Icons.Rounded.Wifi, 1),
+                        Triple("التطبيقات", Icons.Rounded.Apps, 2),
                     )
                     items.forEach { (label, icon, i) ->
                         NavigationBarItem(
@@ -87,7 +87,7 @@ fun PermissionScreen(open: () -> Unit) {
         Text("NetMeter", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(10.dp))
         Text(
-            "To count how much data every Wi-Fi network, mobile data and every app uses, Android needs you to grant Usage access once.",
+            "عشان نحسب استهلاك كل شبكة واي فاي وباقة الموبايل وكل تطبيق، أندرويد محتاج منك تسمح بالوصول للاستخدام مرة واحدة.",
             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
@@ -95,10 +95,10 @@ fun PermissionScreen(open: () -> Unit) {
         Button(
             onClick = open, shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth().height(56.dp),
-        ) { Text("Grant usage access", style = MaterialTheme.typography.titleMedium) }
+        ) { Text("السماح بالوصول للاستخدام", style = MaterialTheme.typography.titleMedium) }
         Spacer(Modifier.height(12.dp))
         Text(
-            "Find NetMeter in the list and turn on Permit usage access. Then come back.",
+            "دور على NetMeter في القائمة وفعّل السماح بالوصول للاستخدام، وارجع للتطبيق.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
@@ -136,7 +136,7 @@ fun PeriodBar(vm: MainVM) {
             item {
                 FilterChip(
                     selected = vm.period is Period.Custom, onClick = { showPicker = true },
-                    label = { Text(if (vm.period is Period.Custom) "Custom" else "Pick dates") },
+                    label = { Text(if (vm.period is Period.Custom) "مخصص" else "اختار الفترة") },
                     leadingIcon = { Icon(Icons.Rounded.DateRange, null, Modifier.size(18.dp)) },
                     shape = RoundedCornerShape(14.dp),
                 )
@@ -162,9 +162,9 @@ fun PeriodBar(vm: MainVM) {
                         }
                         showPicker = false
                     },
-                ) { Text("Apply") }
+                ) { Text("تطبيق") }
             },
-            dismissButton = { TextButton(onClick = { showPicker = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { showPicker = false }) { Text("إلغاء") } },
         ) {
             DateRangePicker(state = st, modifier = Modifier.height(500.dp))
         }
@@ -183,7 +183,7 @@ fun Hero(vm: MainVM) {
     ) {
         Column {
             Text(
-                if (vm.netKey == null) "Total used" else Repo.netName(vm.netKey!!),
+                if (vm.netKey == null) "إجمالي الاستخدام" else Repo.netName(vm.netKey!!),
                 style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.8f),
             )
             Row(verticalAlignment = Alignment.Bottom) {
@@ -200,8 +200,8 @@ fun Hero(vm: MainVM) {
             SplitBar(d.wifi, d.mobile)
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Legend(WifiColor, "Wi-Fi  " + Fmt.bytes(d.wifi))
-                Legend(MobileColor, "Mobile  " + Fmt.bytes(d.mobile))
+                Legend(WifiColor, "واي فاي  " + Fmt.bytes(d.wifi))
+                Legend(MobileColor, "موبايل  " + Fmt.bytes(d.mobile))
             }
         }
     }
@@ -243,8 +243,8 @@ fun BarChart(days: List<DayBin>) {
     Column {
         val s = days.getOrNull(sel)
         Text(
-            if (s != null) s.label + "   " + Fmt.bytes(s.total) + "   (Wi-Fi " + Fmt.bytes(s.wifi) + ", Mobile " + Fmt.bytes(s.mobile) + ")"
-            else "Tap a bar for details",
+            if (s != null) s.label + "   " + Fmt.bytes(s.total) + "   (واي فاي " + Fmt.bytes(s.wifi) + "، موبايل " + Fmt.bytes(s.mobile) + ")"
+            else "اضغط على عمود لعرض التفاصيل",
             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(10.dp))
@@ -297,7 +297,7 @@ fun NetItem(n: NetRow, total: Long, onClick: () -> Unit) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(n.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Down " + Fmt.bytes(n.rx) + "   Up " + Fmt.bytes(n.tx), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("تحميل " + Fmt.bytes(n.rx) + "   رفع " + Fmt.bytes(n.tx), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.width(8.dp))
             Text(Fmt.bytes(n.total), style = MaterialTheme.typography.titleMedium)
@@ -328,7 +328,7 @@ fun AppItem(a: AppRow, total: Long) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(a.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Down " + Fmt.bytes(a.rx) + "   Up " + Fmt.bytes(a.tx), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("تحميل " + Fmt.bytes(a.rx) + "   رفع " + Fmt.bytes(a.tx), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.width(8.dp))
             Text(Fmt.bytes(a.total), style = MaterialTheme.typography.titleMedium)
@@ -347,12 +347,12 @@ fun LocationBanner(vm: MainVM, ask: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Column {
                 Text(
-                    if (!vm.location) "Show Wi-Fi names" else "Keep Wi-Fi names in background",
+                    if (!vm.location) "إظهار أسماء شبكات الواي فاي" else "تسجيل الأسماء في الخلفية",
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    if (!vm.location) "Android only gives an app the Wi-Fi name with Location permission. Your location is never read or stored."
-                    else "Choose Allow all the time, so names are recorded even when the app is closed.",
+                    if (!vm.location) "أندرويد مبيدّيش التطبيق اسم الواي فاي غير بإذن الموقع. موقعك عمره ما بيتقرأ ولا بيتخزن."
+                    else "اختار \"السماح طوال الوقت\" عشان الأسماء تتسجل حتى لو التطبيق مقفول.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -368,22 +368,22 @@ fun Overview(vm: MainVM, askLocation: () -> Unit, goNetworks: () -> Unit, goApps
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-        item { Header("Data usage", "Every network, every app") }
+        item { Header("استهلاك النت", "كل شبكة وكل تطبيق") }
         item { PeriodBar(vm) }
         item { LocationBanner(vm, askLocation) }
         item { Hero(vm) }
         item {
             Card {
-                Text("Daily usage", style = MaterialTheme.typography.titleMedium)
+                Text("الاستخدام اليومي", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
                 BarChart(d.days)
             }
         }
-        item { SectionTitle("Networks", "See all", goNetworks) }
+        item { SectionTitle("الشبكات", "عرض الكل", goNetworks) }
         val tot = d.nets.sumOf { it.total }
         items(d.nets.take(3)) { n -> NetItem(n, tot) { vm.chooseNet(n.key); goApps() } }
         if (d.nets.isEmpty()) item { EmptyNote() }
-        item { SectionTitle("Top apps", "See all", goApps) }
+        item { SectionTitle("أكتر التطبيقات استهلاكاً", "عرض الكل", goApps) }
         val atot = d.apps.sumOf { it.total }
         items(d.apps.take(5)) { a -> AppItem(a, atot) }
     }
@@ -392,7 +392,7 @@ fun Overview(vm: MainVM, askLocation: () -> Unit, goNetworks: () -> Unit, goApps
 @Composable
 fun EmptyNote() {
     Text(
-        "No usage recorded in this period yet. Wi-Fi names are tracked from the moment you installed the app. Older history appears under mobile data and one combined Wi-Fi entry.",
+        "مفيش استهلاك مسجل في الفترة دي لسه. أسماء الواي فاي بتتسجل من لحظة تسطيب التطبيق. التاريخ القديم بيظهر كبيانات موبايل وخانة واي فاي واحدة مجمعة.",
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
@@ -406,7 +406,7 @@ fun NetworksTab(vm: MainVM, open: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-        item { Header("Networks", "Tap a network to see its apps") }
+        item { Header("الشبكات", "اضغط على شبكة لعرض تطبيقاتها") }
         item { PeriodBar(vm) }
         if (d.nets.isEmpty()) item { EmptyNote() }
         items(d.nets) { n -> NetItem(n, tot) { open(n.key) } }
@@ -422,11 +422,11 @@ fun AppsTab(vm: MainVM) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-        item { Header("Apps", if (vm.netKey == null) "All networks" else Repo.netName(vm.netKey!!)) }
+        item { Header("التطبيقات", if (vm.netKey == null) "كل الشبكات" else Repo.netName(vm.netKey!!)) }
         item { PeriodBar(vm) }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { FilterChip(selected = vm.netKey == null, onClick = { vm.chooseNet(null) }, label = { Text("All networks") }, shape = RoundedCornerShape(14.dp)) }
+                item { FilterChip(selected = vm.netKey == null, onClick = { vm.chooseNet(null) }, label = { Text("كل الشبكات") }, shape = RoundedCornerShape(14.dp)) }
                 items(d.nets) { n ->
                     FilterChip(selected = vm.netKey == n.key, onClick = { vm.chooseNet(n.key) }, label = { Text(n.name, maxLines = 1) }, shape = RoundedCornerShape(14.dp))
                 }
@@ -436,7 +436,7 @@ fun AppsTab(vm: MainVM) {
             }
         }
         item {
-            Text("Total " + Fmt.bytes(tot), style = MaterialTheme.typography.titleMedium)
+            Text("الإجمالي " + Fmt.bytes(tot), style = MaterialTheme.typography.titleMedium)
         }
         if (d.apps.isEmpty()) item { EmptyNote() }
         items(d.apps) { a -> AppItem(a, tot) }

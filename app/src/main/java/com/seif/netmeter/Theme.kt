@@ -18,10 +18,10 @@ val MobileColor = Color(0xFFFFA24C)
 val Accent = Color(0xFF6C8CFF)
 
 val Poppins = FontFamily(
-    Font(R.font.poppins_regular, FontWeight.Normal),
-    Font(R.font.poppins_medium, FontWeight.Medium),
-    Font(R.font.poppins_semibold, FontWeight.SemiBold),
-    Font(R.font.poppins_bold, FontWeight.Bold),
+    Font(R.font.tajawal_regular, FontWeight.Normal),
+    Font(R.font.tajawal_medium, FontWeight.Medium),
+    Font(R.font.tajawal_bold, FontWeight.SemiBold),
+    Font(R.font.tajawal_bold, FontWeight.Bold),
 )
 
 private fun ts(size: Int, w: FontWeight, lh: Int = 0) =

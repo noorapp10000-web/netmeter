@@ -30,12 +30,12 @@ data class UiData(
 )
 
 sealed class Period(val label: String) {
-    object Today : Period("Today")
-    object Yesterday : Period("Yesterday")
-    object Week : Period("7 days")
-    object Month : Period("This month")
-    object Last30 : Period("30 days")
-    data class Custom(val from: LocalDate, val to: LocalDate) : Period("Custom")
+    object Today : Period("اليوم")
+    object Yesterday : Period("امبارح")
+    object Week : Period("٧ أيام")
+    object Month : Period("الشهر ده")
+    object Last30 : Period("٣٠ يوم")
+    data class Custom(val from: LocalDate, val to: LocalDate) : Period("مخصص")
 
     /** [from, to) in millis, local time zone */
     fun range(): Pair<Long, Long> {
@@ -53,7 +53,7 @@ sealed class Period(val label: String) {
     }
 
     fun title(): String {
-        val fmt = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault())
+        val fmt = DateTimeFormatter.ofPattern("d MMM yyyy", Locale("ar"))
         val z = ZoneId.systemDefault()
         val (a, b) = range()
         val f = java.time.Instant.ofEpochMilli(a).atZone(z).toLocalDate()
@@ -66,10 +66,10 @@ object Fmt {
     fun bytes(b: Long): String {
         val v = b.toDouble()
         return when {
-            v < 1000 -> "$b B"
-            v < 1_000_000 -> String.format(Locale.US, "%.0f KB", v / 1000)
-            v < 1_000_000_000 -> String.format(Locale.US, "%.1f MB", v / 1_000_000)
-            else -> String.format(Locale.US, "%.2f GB", v / 1_000_000_000)
+            v < 1000 -> "$b بايت"
+            v < 1_000_000 -> String.format(Locale.US, "%.0f كيلوبايت", v / 1000)
+            v < 1_000_000_000 -> String.format(Locale.US, "%.1f ميجابايت", v / 1_000_000)
+            else -> String.format(Locale.US, "%.2f جيجابايت", v / 1_000_000_000)
         }
     }
     /** value and unit separately for the hero number */
@@ -84,8 +84,8 @@ object Repo {
     private val iconCache = HashMap<Int, AppRow>()
 
     fun netName(key: String): String = when {
-        key == NET_MOBILE -> "Mobile data"
-        key == NET_WIFI_UNKNOWN -> "Wi-Fi (before install / unknown)"
+        key == NET_MOBILE -> "بيانات الموبايل"
+        key == NET_WIFI_UNKNOWN -> "واي فاي (قبل التسطيب / غير معروف)"
         key.startsWith("wifi:") -> key.removePrefix("wifi:")
         else -> key
     }
@@ -97,14 +97,14 @@ object Repo {
         var name: String
         var icon: ImageBitmap? = null
         when (uid) {
-            -4 -> name = "Removed apps"
-            -5 -> name = "Hotspot and tethering"
-            0 -> name = "Android OS (root)"
-            1000 -> name = "Android System"
+            -4 -> name = "تطبيقات محذوفة"
+            -5 -> name = "الهوتسبوت والمشاركة"
+            0 -> name = "نظام أندرويد (root)"
+            1000 -> name = "نظام أندرويد"
             else -> {
                 val pk = pm.getPackagesForUid(uid)
                 if (pk.isNullOrEmpty()) {
-                    name = "System service ($uid)"
+                    name = "خدمة نظام ($uid)"
                 } else {
                     name = pk[0]
                     try {
@@ -164,14 +164,14 @@ object Repo {
         val step = if (n > 45) Math.ceil(n / 45.0).toInt() else 1
         val bins = ArrayList<DayBin>()
         var d = firstDay
-        val f1 = DateTimeFormatter.ofPattern("d MMM", Locale.getDefault())
+        val f1 = DateTimeFormatter.ofPattern("d MMM", Locale("ar"))
         while (d <= lastDay) {
             var w = 0L; var m = 0L
             for (i in 0 until step) {
                 perDay[d + i]?.let { w += it[0]; m += it[1] }
             }
             val ld = LocalDate.ofEpochDay(d)
-            val lab = if (step == 1) ld.format(f1) else ld.format(f1) + "+" + step + "d"
+            val lab = if (step == 1) ld.format(f1) else ld.format(f1) + "+" + step + " يوم"
             bins.add(DayBin(d * 86400000 - off, lab, w, m))
             d += step
         }
