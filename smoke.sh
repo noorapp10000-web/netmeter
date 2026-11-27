@@ -35,6 +35,7 @@ tap $((W*87/100)) $Y; adb exec-out screencap -p > out/s4_settings.png
 adb shell input swipe $((W/2)) $((H*70/100)) $((W/2)) $((H*20/100)); sleep 1
 adb shell input swipe $((W/2)) $((H*70/100)) $((W/2)) $((H*20/100)); sleep 1
 adb exec-out screencap -p > out/s5_settings_bottom.png
+adb logcat -d > out/logcat_settings.txt; grep -E 'AndroidRuntime|FATAL' -A25 out/logcat_settings.txt | head -60 > out/settings_crash.txt; adb shell pidof $P > out/settings_pid.txt
 tap $((W*12/100)) $Y; adb exec-out screencap -p > out/s6_overview2.png
 # Known-transfer accuracy test: 100 MB (104857600 B) and 300 MB from host
 mkdir -p srv && head -c 104857600 /dev/urandom > srv/100.bin && head -c 314572800 /dev/urandom > srv/300.bin
