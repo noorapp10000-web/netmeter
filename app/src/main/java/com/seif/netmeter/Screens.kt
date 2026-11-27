@@ -38,6 +38,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.border
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -45,12 +48,12 @@ import java.time.Instant
 import java.time.ZoneOffset
 
 @Composable
-fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askLocation: () -> Unit) {
+fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askNotif: () -> Unit, askFine: () -> Unit, askLocation: () -> Unit) {
     val tab = vm.tab
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            if (vm.usageAccess) {
+            if (vm.allGranted) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceVariant) {
                     val items = listOf(
                         Triple(t("Overview"), Icons.Rounded.Dashboard, 0),
@@ -69,8 +72,8 @@ fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askLocation: () -> Uni
         },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            if (!vm.usageAccess) {
-                PermissionScreen(openUsageSettings)
+            if (!vm.allGranted) {
+                Onboarding(vm, openUsageSettings, askFine, askNotif)
             } else {
                 when (tab) {
                     0 -> Overview(vm, askLocation, goNetworks = { vm.tab = 1 }, goApps = { vm.tab = 2 })
@@ -83,36 +86,72 @@ fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askLocation: () -> Uni
     }
 }
 
+private class Step(val icon: ImageVector, val title: String, val why: String, val button: String, val done: Boolean, val act: () -> Unit)
+
 @Composable
-fun PermissionScreen(open: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding().padding(28.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier.size(96.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Accent, WifiColor))),
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Rounded.DataUsage, null, tint = Color.White, modifier = Modifier.size(48.dp)) }
-        Spacer(Modifier.height(28.dp))
-        Text("NetMeter", style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(10.dp))
-        Text(
-            t("To count how much data every Wi-Fi network, mobile data and every app uses, Android needs you to grant Usage access once."),
-            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
-        Spacer(Modifier.height(28.dp))
-        Button(
-            onClick = open, shape = RoundedCornerShape(18.dp),
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-        ) { Text(t("Grant usage access"), style = MaterialTheme.typography.titleMedium) }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            t("Find NetMeter in the list and turn on Permit usage access. Then come back."),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
+fun Onboarding(vm: MainVM, askUsage: () -> Unit, askFine: () -> Unit, askNotif: () -> Unit) {
+    val steps = listOf(
+        Step(Icons.Rounded.DataUsage, t("Usage access"), t("Lets NetMeter read how much data every app and network uses. Without it nothing can be counted."), t("Allow usage access"), vm.usageAccess, askUsage),
+        Step(Icons.Rounded.Wifi, t("Location (for Wi-Fi names)"), t("Android hides Wi-Fi names unless location is allowed. Needed to show each Wi-Fi by name."), t("Allow location"), vm.location, askFine),
+        Step(Icons.Rounded.Notifications, t("Notifications"), t("Needed for the daily total at midnight and your data-limit alerts."), t("Allow notifications"), vm.notif, askNotif),
+    )
+    val cur = steps.indexOfFirst { !it.done }.coerceAtLeast(0)
+    val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "o")
+    val pulse by inf.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1100), androidx.compose.animation.core.RepeatMode.Reverse), label = "p")
+    Box(Modifier.fillMaxSize().background(Color(0xE6070A14))) {
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 22.dp, vertical = 24.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(t("Let's get you set up"), style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                t("NetMeter needs these 3 permissions to work. The app unlocks when all are on."),
+                style = MaterialTheme.typography.bodyLarge, color = Color(0xFFB4BED8),
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(String.format(Lang.locale(), t("Step %d of %d"), cur + 1, 3), style = MaterialTheme.typography.labelLarge, color = Accent)
+            Spacer(Modifier.height(14.dp))
+            steps.forEachIndexed { i, st ->
+                val active = i == cur
+                val shape = RoundedCornerShape(22.dp)
+                Column(
+                    Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                        .then(if (active) Modifier.border(2.dp, Accent.copy(alpha = 0.45f + 0.55f * pulse), shape) else Modifier)
+                        .clip(shape)
+                        .background(if (active) Color(0xFF1B2342) else Color(0xFF121829).copy(alpha = if (st.done) 0.7f else 0.5f))
+                        .padding(16.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(40.dp).clip(CircleShape).background(if (st.done) WifiColor else if (active) Accent else Color(0xFF2A3350)),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(if (st.done) Icons.Rounded.Check else st.icon, null, tint = Color.White, modifier = Modifier.size(22.dp)) }
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            st.title, style = MaterialTheme.typography.titleMedium,
+                            color = if (active || st.done) Color.White else Color(0xFF7C88A8), modifier = Modifier.weight(1f),
+                        )
+                        if (active) Icon(
+                            if (LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl) Icons.Rounded.KeyboardArrowLeft else Icons.Rounded.KeyboardArrowRight,
+                            null, tint = Accent, modifier = Modifier.size(28.dp).graphicsLayer { translationX = (pulse - 0.5f) * 16f },
+                        )
+                    }
+                    if (active) {
+                        Spacer(Modifier.height(10.dp))
+                        Text(st.why, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFB4BED8))
+                        Spacer(Modifier.height(14.dp))
+                        Button(onClick = st.act, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                            Text(st.button, style = MaterialTheme.typography.titleMedium)
+                        }
+                        if (i == 0) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(t("Find NetMeter in the list and turn on Permit usage access. Then come back."), style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E9ABB))
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

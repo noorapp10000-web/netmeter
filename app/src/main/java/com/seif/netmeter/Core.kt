@@ -58,6 +58,8 @@ object Perm {
         val mode = ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
         return mode == AppOpsManager.MODE_ALLOWED
     }
+    fun hasNotif(ctx: Context) = android.os.Build.VERSION.SDK_INT < 33 ||
+        ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     fun hasLocation(ctx: Context) =
         ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     fun hasBgLocation(ctx: Context) =

@@ -54,12 +54,15 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     var usageAccess by mutableStateOf(Perm.hasUsageAccess(app))
     var location by mutableStateOf(Perm.hasLocation(app))
     var bgLocation by mutableStateOf(Perm.hasBgLocation(app))
+    var notif by mutableStateOf(Perm.hasNotif(app))
+    val allGranted get() = usageAccess && location && notif
 
     fun refreshPerms() {
         val a = getApplication<Application>()
         usageAccess = Perm.hasUsageAccess(a)
         location = Perm.hasLocation(a)
         bgLocation = Perm.hasBgLocation(a)
+        notif = Perm.hasNotif(a)
     }
 
     fun reload(collect: Boolean) {
@@ -125,11 +128,13 @@ fun Root() {
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
     LaunchedEffect(Lang.code) { vm.reload(false) }
-    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    LaunchedEffect(Unit) {
-        if (android.os.Build.VERSION.SDK_INT >= 33 &&
-            ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        vm.refreshPerms()
+        if (!ok && !Perm.hasNotif(ctx)) openAppSettings(ctx)
+    }
+    val fineLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        vm.refreshPerms()
+        if (!ok && !Perm.hasLocation(ctx)) openAppSettings(ctx)
     }
     LaunchedEffect(resumed) {
         while (resumed) { delay(15_000); vm.reload(true) }
@@ -148,6 +153,8 @@ fun Root() {
             val i = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:" + ctx.packageName))
             try { ctx.startActivity(i) } catch (e: Throwable) { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
         },
+        askNotif = { if (android.os.Build.VERSION.SDK_INT >= 33) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) },
+        askFine = { fineLauncher.launch(android.Manifest.permission.ACCESS_FINE_LOCATION) },
         askLocation = {
             if (!Perm.hasLocation(ctx)) locLauncher.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION))
             else bgLauncher.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)
@@ -155,4 +162,10 @@ fun Root() {
     )
     if (showSplash) Splash { showSplash = false }
     }
+}
+
+fun openAppSettings(ctx: android.content.Context) {
+    try {
+        ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (e: Throwable) {}
 }
