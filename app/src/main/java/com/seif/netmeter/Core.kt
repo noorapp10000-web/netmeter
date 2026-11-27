@@ -33,8 +33,8 @@ private const val T_WIFI = ConnectivityManager.TYPE_WIFI
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
-        Lang.load(this)
-        Scheduler.setup(this)
+        try { Lang.load(this) } catch (e: Throwable) {}
+        try { Scheduler.setup(this) } catch (e: Throwable) {}
         Notifs.schedule(this)
     }
 }

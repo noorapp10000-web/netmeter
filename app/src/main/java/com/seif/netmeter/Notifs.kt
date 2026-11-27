@@ -37,6 +37,10 @@ object Notifs {
     }
 
     fun schedule(ctx: Context) {
+        try { scheduleInner(ctx) } catch (e: Throwable) { android.util.Log.e("NetMeter", "schedule", e) }
+    }
+
+    private fun scheduleInner(ctx: Context) {
         val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val pi = PendingIntent.getBroadcast(
             ctx, 21, Intent(ctx, AlarmReceiver::class.java),
@@ -45,15 +49,21 @@ object Notifs {
         am.cancel(pi)
         if (!enabled(ctx)) return
         val at = nextMidnight()
-        if (canExact(ctx)) {
-            am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-        } else {
+        try {
+            if (canExact(ctx)) {
+                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+                return
+            }
+        } catch (e: Throwable) { android.util.Log.e("NetMeter", "exact", e) }
+        try {
             val show = PendingIntent.getActivity(
                 ctx, 22, Intent(ctx, MainActivity::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             am.setAlarmClock(AlarmManager.AlarmClockInfo(at, show), pi)
-        }
+            return
+        } catch (e: Throwable) { android.util.Log.e("NetMeter", "alarmclock", e) }
+        am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
     }
 
     /** Posts the total of the day that just ended (the alarm fires at 00:00). */
