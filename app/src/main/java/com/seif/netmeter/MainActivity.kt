@@ -9,6 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainVM(app: Application) : AndroidViewModel(app) {
+    var tab by mutableStateOf(0)
     var period by mutableStateOf<Period>(Period.Today)
     var netKey by mutableStateOf<String?>(null)
     var data by mutableStateOf(UiData())
@@ -66,10 +68,32 @@ class MainVM(app: Application) : AndroidViewModel(app) {
 }
 
 class MainActivity : ComponentActivity() {
+    private val vm: MainVM by viewModels()
+
+    private fun handle(i: Intent?) {
+        val day = i?.getLongExtra("open_day", -1L) ?: -1L
+        if (day > 0) {
+            val d = java.time.Instant.ofEpochMilli(day).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            vm.tab = 0
+            vm.netKey = null
+            vm.period = Period.Custom(d, d)
+            vm.reload(true)
+            i?.removeExtra("open_day")
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handle(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Lang.load(this)
+        handle(intent)
         enableEdgeToEdge()
-        setContent { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) { NetMeterTheme { Root() } } }
+        setContent { CompositionLocalProvider(LocalLayoutDirection provides if (Lang.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr) { NetMeterTheme { Root() } } }
     }
 }
 
@@ -86,6 +110,13 @@ fun Root() {
         }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(Lang.code) { vm.reload(false) }
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
     LaunchedEffect(resumed) {
         while (resumed) { delay(15_000); vm.reload(true) }

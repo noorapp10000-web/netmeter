@@ -18,25 +18,31 @@ val MobileColor = Color(0xFFFFA24C)
 val Accent = Color(0xFF6C8CFF)
 
 val Poppins = FontFamily(
+    Font(R.font.poppins_regular, FontWeight.Normal),
+    Font(R.font.poppins_medium, FontWeight.Medium),
+    Font(R.font.poppins_semibold, FontWeight.SemiBold),
+    Font(R.font.poppins_bold, FontWeight.Bold),
+)
+val Tajawal = FontFamily(
     Font(R.font.tajawal_regular, FontWeight.Normal),
     Font(R.font.tajawal_medium, FontWeight.Medium),
     Font(R.font.tajawal_bold, FontWeight.SemiBold),
     Font(R.font.tajawal_bold, FontWeight.Bold),
 )
 
-private fun ts(size: Int, w: FontWeight, lh: Int = 0) =
-    TextStyle(fontFamily = Poppins, fontWeight = w, fontSize = size.sp, lineHeight = (if (lh == 0) size + 6 else lh).sp)
+private fun ts(fam: FontFamily, size: Int, w: FontWeight, lh: Int = 0) =
+    TextStyle(fontFamily = fam, fontWeight = w, fontSize = size.sp, lineHeight = (if (lh == 0) size + 6 else lh).sp)
 
-val AppTypography = Typography(
-    displayLarge = ts(44, FontWeight.Bold, 52),
-    headlineMedium = ts(26, FontWeight.Bold, 34),
-    titleLarge = ts(20, FontWeight.SemiBold, 28),
-    titleMedium = ts(16, FontWeight.SemiBold, 22),
-    bodyLarge = ts(15, FontWeight.Normal, 22),
-    bodyMedium = ts(13, FontWeight.Normal, 19),
-    bodySmall = ts(11, FontWeight.Normal, 16),
-    labelLarge = ts(13, FontWeight.Medium, 18),
-    labelMedium = ts(12, FontWeight.Medium, 16),
+fun typographyFor(fam: FontFamily) = Typography(
+    displayLarge = ts(fam, 44, FontWeight.Bold, 52),
+    headlineMedium = ts(fam, 26, FontWeight.Bold, 34),
+    titleLarge = ts(fam, 20, FontWeight.SemiBold, 28),
+    titleMedium = ts(fam, 16, FontWeight.SemiBold, 22),
+    bodyLarge = ts(fam, 15, FontWeight.Normal, 22),
+    bodyMedium = ts(fam, 13, FontWeight.Normal, 19),
+    bodySmall = ts(fam, 11, FontWeight.Normal, 16),
+    labelLarge = ts(fam, 13, FontWeight.Medium, 18),
+    labelMedium = ts(fam, 12, FontWeight.Medium, 16),
 )
 
 private val Dark = darkColorScheme(
@@ -58,7 +64,7 @@ private val Light = lightColorScheme(
 fun NetMeterTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = if (isSystemInDarkTheme()) Dark else Light,
-        typography = AppTypography,
+        typography = typographyFor(if (Lang.rtl) Tajawal else Poppins),
         content = content,
     )
 }

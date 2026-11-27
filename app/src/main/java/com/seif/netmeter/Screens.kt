@@ -32,25 +32,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import java.time.Instant
 import java.time.ZoneOffset
 
 @Composable
 fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askLocation: () -> Unit) {
-    var tab by remember { mutableIntStateOf(0) }
+    val tab = vm.tab
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             if (vm.usageAccess) {
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceVariant) {
                     val items = listOf(
-                        Triple("الرئيسية", Icons.Rounded.Dashboard, 0),
-                        Triple("الشبكات", Icons.Rounded.Wifi, 1),
-                        Triple("التطبيقات", Icons.Rounded.Apps, 2),
+                        Triple(t("Overview"), Icons.Rounded.Dashboard, 0),
+                        Triple(t("Networks"), Icons.Rounded.Wifi, 1),
+                        Triple(t("Apps"), Icons.Rounded.Apps, 2),
                     )
                     items.forEach { (label, icon, i) ->
                         NavigationBarItem(
-                            selected = tab == i, onClick = { tab = i },
+                            selected = tab == i, onClick = { vm.tab = i },
                             icon = { Icon(icon, null) },
                             label = { Text(label, style = MaterialTheme.typography.labelMedium) },
                         )
@@ -64,9 +65,10 @@ fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askLocation: () -> Uni
                 PermissionScreen(openUsageSettings)
             } else {
                 when (tab) {
-                    0 -> Overview(vm, askLocation, goNetworks = { tab = 1 }, goApps = { tab = 2 })
-                    1 -> NetworksTab(vm, open = { k -> vm.chooseNet(k); tab = 2 })
-                    else -> AppsTab(vm)
+                    0 -> Overview(vm, askLocation, goNetworks = { vm.tab = 1 }, goApps = { vm.tab = 2 })
+                    1 -> NetworksTab(vm, open = { k -> vm.chooseNet(k); vm.tab = 2 })
+                    2 -> AppsTab(vm)
+                    else -> SettingsTab(vm)
                 }
             }
         }
@@ -88,7 +90,7 @@ fun PermissionScreen(open: () -> Unit) {
         Text("NetMeter", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(10.dp))
         Text(
-            "عشان نحسب استهلاك كل شبكة واي فاي وباقة الموبايل وكل تطبيق، أندرويد محتاج منك تسمح بالوصول للاستخدام مرة واحدة.",
+            t("To count how much data every Wi-Fi network, mobile data and every app uses, Android needs you to grant Usage access once."),
             style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
@@ -96,10 +98,10 @@ fun PermissionScreen(open: () -> Unit) {
         Button(
             onClick = open, shape = RoundedCornerShape(18.dp),
             modifier = Modifier.fillMaxWidth().height(56.dp),
-        ) { Text("السماح بالوصول للاستخدام", style = MaterialTheme.typography.titleMedium) }
+        ) { Text(t("Grant usage access"), style = MaterialTheme.typography.titleMedium) }
         Spacer(Modifier.height(12.dp))
         Text(
-            "دور على NetMeter في القائمة وفعّل السماح بالوصول للاستخدام، وارجع للتطبيق.",
+            t("Find NetMeter in the list and turn on Permit usage access. Then come back."),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
@@ -137,7 +139,7 @@ fun PeriodBar(vm: MainVM) {
             item {
                 FilterChip(
                     selected = vm.period is Period.Custom, onClick = { showPicker = true },
-                    label = { Text(if (vm.period is Period.Custom) "مخصص" else "اختار الفترة") },
+                    label = { Text(if (vm.period is Period.Custom) t("Custom") else t("Pick dates")) },
                     leadingIcon = { Icon(Icons.Rounded.DateRange, null, Modifier.size(18.dp)) },
                     shape = RoundedCornerShape(14.dp),
                 )
@@ -173,9 +175,9 @@ fun PeriodBar(vm: MainVM) {
                         }
                         showPicker = false
                     },
-                ) { Text("تطبيق") }
+                ) { Text(t("Apply")) }
             },
-            dismissButton = { TextButton(onClick = { showPicker = false }) { Text("إلغاء") } },
+            dismissButton = { TextButton(onClick = { showPicker = false }) { Text(t("Cancel")) } },
         ) {
             DateRangePicker(state = st, modifier = Modifier.height(500.dp))
         }
@@ -194,7 +196,7 @@ fun Hero(vm: MainVM) {
     ) {
         Column {
             Text(
-                if (vm.netKey == null) "إجمالي الاستخدام" else Repo.netName(vm.netKey!!),
+                if (vm.netKey == null) t("Total used") else Repo.netName(vm.netKey!!),
                 style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.8f),
             )
             Row(verticalAlignment = Alignment.Bottom) {
@@ -211,8 +213,8 @@ fun Hero(vm: MainVM) {
             SplitBar(d.wifi, d.mobile)
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Legend(WifiColor, "واي فاي  " + Fmt.bytes(d.wifi))
-                Legend(MobileColor, "موبايل  " + Fmt.bytes(d.mobile))
+                Legend(WifiColor, t("Wi-Fi  ") + Fmt.bytes(d.wifi))
+                Legend(MobileColor, t("Mobile  ") + Fmt.bytes(d.mobile))
             }
         }
     }
@@ -251,18 +253,20 @@ fun BarChart(days: List<DayBin>) {
     var sel by remember(days) { mutableIntStateOf(-1) }
     val max = (days.maxOf { it.total }).coerceAtLeast(1).toFloat()
     val muted = MaterialTheme.colorScheme.outline
+    val rtl = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     Column {
         val s = days.getOrNull(sel)
         Text(
-            if (s != null) s.label + "   " + Fmt.bytes(s.total) + "   (واي فاي " + Fmt.bytes(s.wifi) + "، موبايل " + Fmt.bytes(s.mobile) + ")"
-            else "اضغط على عمود لعرض التفاصيل",
+            if (s != null) s.label + "   " + Fmt.bytes(s.total) + t("   (Wi-Fi ") + Fmt.bytes(s.wifi) + t(", Mobile ") + Fmt.bytes(s.mobile) + ")"
+            else t("Tap a bar for details"),
             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(10.dp))
         Canvas(
             Modifier.fillMaxWidth().height(150.dp).pointerInput(days) {
                 detectTapGestures { off ->
-                    val i = (off.x / size.width * days.size).toInt().coerceIn(0, days.size - 1)
+                    val raw = (off.x / size.width * days.size).toInt().coerceIn(0, days.size - 1)
+                    val i = if (rtl) days.size - 1 - raw else raw
                     sel = if (sel == i) -1 else i
                 }
             }
@@ -272,7 +276,8 @@ fun BarChart(days: List<DayBin>) {
             val bw = (slot * 0.62f).coerceAtMost(40f)
             drawLine(muted, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 2f)
             days.forEachIndexed { i, d ->
-                val x = i * slot + (slot - bw) / 2
+                val pos = if (rtl) n - 1 - i else i
+                val x = pos * slot + (slot - bw) / 2
                 val a = if (sel == -1 || sel == i) 1f else 0.3f
                 val hW = d.wifi / max * (size.height - 4f)
                 val hM = d.mobile / max * (size.height - 4f)
@@ -307,8 +312,8 @@ fun NetItem(n: NetRow, total: Long, onClick: () -> Unit) {
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(n.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("تحميل " + Fmt.bytes(n.rx) + "   رفع " + Fmt.bytes(n.tx), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(iso(n.name), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(t("Down ") + Fmt.bytes(n.rx) + t("   Up ") + Fmt.bytes(n.tx), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.width(8.dp))
             Text(Fmt.bytes(n.total), style = MaterialTheme.typography.titleMedium)
@@ -338,8 +343,8 @@ fun AppItem(a: AppRow, total: Long) {
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(a.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("تحميل " + Fmt.bytes(a.rx) + "   رفع " + Fmt.bytes(a.tx), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(iso(a.name), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(t("Down ") + Fmt.bytes(a.rx) + t("   Up ") + Fmt.bytes(a.tx), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.width(8.dp))
             Text(Fmt.bytes(a.total), style = MaterialTheme.typography.titleMedium)
@@ -358,12 +363,12 @@ fun LocationBanner(vm: MainVM, ask: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Column {
                 Text(
-                    if (!vm.location) "إظهار أسماء شبكات الواي فاي" else "تسجيل الأسماء في الخلفية",
+                    if (!vm.location) t("Show Wi-Fi names") else t("Keep Wi-Fi names in background"),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    if (!vm.location) "أندرويد مبيدّيش التطبيق اسم الواي فاي غير بإذن الموقع. موقعك عمره ما بيتقرأ ولا بيتخزن."
-                    else "اختار \"السماح طوال الوقت\" عشان الأسماء تتسجل حتى لو التطبيق مقفول.",
+                    if (!vm.location) t("Android only gives an app the Wi-Fi name with Location permission. Your location is never read or stored.")
+                    else t("Choose Allow all the time, so names are recorded even when the app is closed."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -379,22 +384,22 @@ fun Overview(vm: MainVM, askLocation: () -> Unit, goNetworks: () -> Unit, goApps
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-        item { Header("استهلاك النت", "كل شبكة وكل تطبيق") }
+        item { Header(t("Data usage"), t("Every network, every app")) }
         item { PeriodBar(vm) }
         item { LocationBanner(vm, askLocation) }
         item { Hero(vm) }
         item {
             Card {
-                Text("الاستخدام اليومي", style = MaterialTheme.typography.titleMedium)
+                Text(t("Daily usage"), style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
                 BarChart(d.days)
             }
         }
-        item { SectionTitle("الشبكات", "عرض الكل", goNetworks) }
+        item { SectionTitle(t("Networks"), t("See all"), goNetworks) }
         val tot = d.nets.sumOf { it.total }
         items(d.nets.take(3)) { n -> NetItem(n, tot) { vm.chooseNet(n.key); goApps() } }
         if (d.nets.isEmpty()) item { EmptyNote() }
-        item { SectionTitle("أكتر التطبيقات استهلاكاً", "عرض الكل", goApps) }
+        item { SectionTitle(t("Top apps"), t("See all"), goApps) }
         val atot = d.apps.sumOf { it.total }
         items(d.apps.take(5)) { a -> AppItem(a, atot) }
     }
@@ -403,7 +408,7 @@ fun Overview(vm: MainVM, askLocation: () -> Unit, goNetworks: () -> Unit, goApps
 @Composable
 fun EmptyNote() {
     Text(
-        "مفيش استهلاك مسجل في الفترة دي لسه. العداد بيحسب من لحظة تسطيب التطبيق بالظبط.",
+        t("No usage recorded in this period yet. Counting starts from the moment you installed the app."),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
@@ -417,7 +422,7 @@ fun NetworksTab(vm: MainVM, open: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-        item { Header("الشبكات", "اضغط على شبكة لعرض تطبيقاتها") }
+        item { Header(t("Networks"), t("Tap a network to see its apps")) }
         item { PeriodBar(vm) }
         if (d.nets.isEmpty()) item { EmptyNote() }
         items(d.nets) { n -> NetItem(n, tot) { open(n.key) } }
@@ -433,23 +438,95 @@ fun AppsTab(vm: MainVM) {
         verticalArrangement = Arrangement.spacedBy(14.dp),
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-        item { Header("التطبيقات", if (vm.netKey == null) "كل الشبكات" else Repo.netName(vm.netKey!!)) }
+        item { Header(t("Apps"), if (vm.netKey == null) t("All networks") else iso(Repo.netName(vm.netKey!!))) }
         item { PeriodBar(vm) }
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { FilterChip(selected = vm.netKey == null, onClick = { vm.chooseNet(null) }, label = { Text("كل الشبكات") }, shape = RoundedCornerShape(14.dp)) }
+                item { FilterChip(selected = vm.netKey == null, onClick = { vm.chooseNet(null) }, label = { Text(t("All networks")) }, shape = RoundedCornerShape(14.dp)) }
                 items(d.nets) { n ->
-                    FilterChip(selected = vm.netKey == n.key, onClick = { vm.chooseNet(n.key) }, label = { Text(n.name, maxLines = 1) }, shape = RoundedCornerShape(14.dp))
+                    FilterChip(selected = vm.netKey == n.key, onClick = { vm.chooseNet(n.key) }, label = { Text(iso(n.name), maxLines = 1) }, shape = RoundedCornerShape(14.dp))
                 }
                 if (vm.netKey != null && d.nets.none { it.key == vm.netKey }) {
-                    item { FilterChip(selected = true, onClick = { vm.chooseNet(null) }, label = { Text(Repo.netName(vm.netKey!!)) }, shape = RoundedCornerShape(14.dp)) }
+                    item { FilterChip(selected = true, onClick = { vm.chooseNet(null) }, label = { Text(iso(Repo.netName(vm.netKey!!))) }, shape = RoundedCornerShape(14.dp)) }
                 }
             }
         }
         item {
-            Text("الإجمالي " + Fmt.bytes(tot), style = MaterialTheme.typography.titleMedium)
+            Text(t("Total ") + Fmt.bytes(tot), style = MaterialTheme.typography.titleMedium)
         }
         if (d.apps.isEmpty()) item { EmptyNote() }
         items(d.apps) { a -> AppItem(a, tot) }
+    }
+}
+
+fun iso(s: String): String = "\u2068" + s + "\u2069"
+
+@Composable
+fun SettingsTab(vm: MainVM) {
+    val ctx = LocalContext.current
+    var notif by remember { mutableStateOf(Notifs.enabled(ctx)) }
+    var exact by remember { mutableStateOf(Notifs.canExact(ctx)) }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) { exact = Notifs.canExact(ctx); Notifs.schedule(ctx) }
+        }
+        owner.lifecycle.addObserver(obs)
+        onDispose { owner.lifecycle.removeObserver(obs) }
+    }
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
+        item { Header(t("Settings")) }
+        item { SectionTitle(t("Notifications")) }
+        item {
+            Card {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t("Daily total at 12:00"), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            t("Every day at 12:00 AM you get the day's total across all networks."),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(checked = notif, onCheckedChange = { notif = it; Notifs.setEnabled(ctx, it) })
+                }
+            }
+        }
+        if (notif && !exact) {
+            item {
+                Card(onClick = {
+                    if (android.os.Build.VERSION.SDK_INT >= 31) {
+                        try {
+                            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, android.net.Uri.parse("package:" + ctx.packageName)))
+                        } catch (e: Throwable) {}
+                    }
+                }) {
+                    Text(t("Allow exact alarms"), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        t("Needed so the notification arrives exactly at midnight without an alarm icon."),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        item { SectionTitle(t("Language")) }
+        item {
+            Card {
+                Lang.codes.forEachIndexed { i, code ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { Lang.set(ctx, code) }.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = Lang.code == code, onClick = { Lang.set(ctx, code) })
+                        Spacer(Modifier.width(8.dp))
+                        Text(Lang.names[i], style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        }
     }
 }

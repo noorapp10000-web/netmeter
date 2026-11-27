@@ -33,7 +33,9 @@ private const val T_WIFI = ConnectivityManager.TYPE_WIFI
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
+        Lang.load(this)
         Scheduler.setup(this)
+        Notifs.schedule(this)
     }
 }
 
@@ -65,9 +67,9 @@ object Perm {
 object Collector {
     private val lock = Any()
 
-    fun collect(ctx: Context) {
+    fun collect(ctx: Context, stamp: Long? = null) {
         synchronized(lock) {
-            try { doCollect(ctx.applicationContext) } catch (e: Throwable) { Log.e("NetMeter", "collect failed", e) }
+            try { doCollect(ctx.applicationContext, stamp) } catch (e: Throwable) { Log.e("NetMeter", "collect failed", e) }
         }
     }
 
@@ -120,12 +122,13 @@ object Collector {
         }
     }
 
-    private fun doCollect(ctx: Context) {
+    private fun doCollect(ctx: Context, stamp: Long?) {
         if (!Perm.hasUsageAccess(ctx)) return
         val nsm = ctx.getSystemService(Context.NETWORK_STATS_SERVICE) as NetworkStatsManager
         val db = Db.get(ctx).writableDatabase
         val p = ctx.getSharedPreferences("nm", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
+        val ts = stamp ?: now
         val wifiNow = currentWifi(ctx, p)
         val end = now + 3_600_000L
         val wifi = summary(nsm, T_WIFI, 0L, end)
@@ -139,8 +142,8 @@ object Collector {
                 p.edit().putBoolean("init2", true).putLong("since", now).apply()
             } else {
                 val prevWifi = p.getString("lastWifi", "")!!.ifEmpty { NET_WIFI_UNKNOWN }
-                applyDelta(db, T_WIFI, wifi, prevWifi, now)
-                applyDelta(db, T_MOBILE, mob, NET_MOBILE, now)
+                applyDelta(db, T_WIFI, wifi, prevWifi, ts)
+                applyDelta(db, T_MOBILE, mob, NET_MOBILE, ts)
             }
             db.setTransactionSuccessful()
         } finally {
@@ -201,7 +204,9 @@ class NetReceiver : BroadcastReceiver() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        Lang.load(context)
         Scheduler.setup(context)
+        Notifs.schedule(context)
         val pending = goAsync()
         thread {
             try { Collector.collect(context) } finally { pending.finish() }
