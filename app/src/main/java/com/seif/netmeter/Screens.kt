@@ -596,6 +596,16 @@ fun SettingsTab(vm: MainVM) {
                 LimitChips(vm.limitMonthMb, listOf(0, 5000, 10000, 20000, 50000, 100000)) { vm.setLimits(month = it) }
             }
         }
+        item { SectionTitle(t("Appearance")) }
+        item {
+            Card {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf(0 to "System", 1 to "Light", 2 to "Dark")) { (m, k) ->
+                        FilterChip(selected = ThemePref.mode == m, onClick = { ThemePref.set(ctx, m) }, label = { Text(t(k)) })
+                    }
+                }
+            }
+        }
         item { SectionTitle(t("Language")) }
         item {
             Card {

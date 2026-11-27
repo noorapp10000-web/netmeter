@@ -60,10 +60,26 @@ private val Light = lightColorScheme(
     outline = Color(0xFFD9DEEE),
 )
 
+object ThemePref {
+    var mode by androidx.compose.runtime.mutableStateOf(0) // 0 system, 1 light, 2 dark
+    fun load(c: android.content.Context) { mode = c.getSharedPreferences("nm", 0).getInt("theme", 0) }
+    fun set(c: android.content.Context, m: Int) { mode = m; c.getSharedPreferences("nm", 0).edit().putInt("theme", m).apply() }
+}
+
 @Composable
 fun NetMeterTheme(content: @Composable () -> Unit) {
+    val dark = when (ThemePref.mode) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.SideEffect {
+        val w = (view.context as? android.app.Activity)?.window
+        if (w != null) {
+            val ic = androidx.core.view.WindowCompat.getInsetsController(w, view)
+            ic.isAppearanceLightStatusBars = !dark
+            ic.isAppearanceLightNavigationBars = !dark
+        }
+    }
     MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) Dark else Light,
+        colorScheme = if (dark) Dark else Light,
         typography = typographyFor(if (Lang.rtl) Tajawal else Poppins),
         content = content,
     )
