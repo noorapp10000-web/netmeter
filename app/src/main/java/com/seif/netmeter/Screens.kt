@@ -572,7 +572,7 @@ fun SettingsTab(vm: MainVM) {
     val ctx = LocalContext.current
     var notif by remember { mutableStateOf(Notifs.enabled(ctx)) }
     var exact by remember { mutableStateOf(Notifs.canExact(ctx)) }
-    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
     DisposableEffect(owner) {
         val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
             if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) { exact = Notifs.canExact(ctx); Notifs.schedule(ctx) }
