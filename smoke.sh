@@ -14,7 +14,7 @@ sleep 6; adb exec-out screencap -p > out/a1_fresh_after.png
 sleep 2; adb exec-out screencap -p > out/a2_fresh_after2.png
 adb shell pidof $P > out/a_pid.txt
 adb logcat -d > out/a_logcat.txt
-grep -E "AndroidRuntime|FATAL|Process: $P" out/a_logcat.txt > out/a_crash.txt
+grep -E "FATAL EXCEPTION|Process: $P" out/a_logcat.txt > out/a_crash.txt
 adb shell dumpsys alarm | grep -B1 -A4 $P > out/a_alarm.txt
 adb shell dumpsys package $P | grep -E "POST_NOTIFICATIONS|SCHEDULE_EXACT|USE_EXACT" > out/a_perms.txt
 adb shell appops get $P > out/a_appops.txt
@@ -43,7 +43,7 @@ print((int(m.group(1))+int(m.group(3)))//2,(int(m.group(2))+int(m.group(4)))//2)
 find_tap "Dark"; adb exec-out screencap -p > out/s5b_dark.png
 find_tap "Deutsch"; adb exec-out screencap -p > out/s5c_deutsch.png
 find_tap "English"; find_tap "Light"; adb exec-out screencap -p > out/s5d_light.png
-adb logcat -d > out/logcat_settings.txt; grep -E 'AndroidRuntime|FATAL' -A25 out/logcat_settings.txt | head -60 > out/settings_crash.txt; adb shell pidof $P > out/settings_pid.txt
+adb logcat -d > out/logcat_settings.txt; grep -E 'FATAL EXCEPTION|Process: com.seif.netmeter' -A25 out/logcat_settings.txt | head -60 > out/settings_crash.txt; adb shell pidof $P > out/settings_pid.txt
 tap $((W*12/100)) $Y; adb exec-out screencap -p > out/s6_overview2.png
 # Known-transfer accuracy test: 100 MB (104857600 B) and 300 MB from host
 cat > srv.py <<'PYEOF'
@@ -60,10 +60,12 @@ setsid nohup python3 srv.py >/dev/null 2>&1 </dev/null &
 sleep 2
 dump() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml | grep -o 'text="[^"]*"' | head -60 | tr '\n' ' '; echo; }
 adb shell input keyevent KEYCODE_HOME; adb shell am start -n $P/.MainActivity; sleep 5
+adb shell cat /proc/net/dev | grep wlan0 > out/procnet_before.txt; date +%s > out/t_before.txt
 echo "BEFORE" > out/acc.txt; dump >> out/acc.txt
 adb exec-out screencap -p > out/acc0.png
 timeout 200 adb shell "nc 10.0.2.2 8001 > /dev/null" > out/wget1.txt 2>&1
 adb shell am start -n $P/.MainActivity; sleep 20
+adb shell cat /proc/net/dev | grep wlan0 > out/procnet_after.txt
 echo "AFTER_1500000000_BYTES_PAYLOAD" >> out/acc.txt; dump >> out/acc.txt
 adb exec-out screencap -p > out/acc1.png
 adb shell dumpsys netstats | grep -i "wlan\|ident=" | head -5 >> out/acc.txt
@@ -75,7 +77,7 @@ adb shell am broadcast -n $P/.AlarmReceiver > out/b_bcast.txt 2>&1
 sleep 3; adb exec-out screencap -p > out/s7_after_bcast.png
 adb shell dumpsys notification --noredact | grep -E "pkg=$P|NotificationRecord" -A6 > out/b_notif_after.txt
 adb logcat -d > out/logcat_full.txt
-grep -E "AndroidRuntime|FATAL|Process: $P" out/logcat_full.txt > out/crash.txt
+grep -E "FATAL EXCEPTION|Process: $P" out/logcat_full.txt > out/crash.txt
 adb shell pidof $P > out/pid.txt
 # Phase C: real midnight delivery test by moving the clock to 23:59:40
 adb root >/dev/null 2>&1; sleep 3
