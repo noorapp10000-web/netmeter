@@ -479,6 +479,7 @@ fun Overview(vm: MainVM, askLocation: () -> Unit, goNetworks: () -> Unit, goApps
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
         item { Header(t("Data usage"), t("Every network, every app")) }
+        item { SpeedCard() }
         item { PeriodBar(vm) }
         item { LocationBanner(vm, askLocation) }
         item { Hero(vm) }
@@ -762,5 +763,48 @@ fun limLabel(mb: Int): String = when {
 fun LimitChips(current: Int, options: List<Int>, onPick: (Int) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(options) { mb -> FilterChip(selected = current == mb, onClick = { onPick(mb) }, label = { Text(limLabel(mb)) }) }
+    }
+}
+
+@Composable
+fun SpeedCard() {
+    var down by remember { mutableStateOf(0L) }
+    var up by remember { mutableStateOf(0L) }
+    LaunchedEffect(Unit) {
+        var lr = android.net.TrafficStats.getTotalRxBytes()
+        var lt = android.net.TrafficStats.getTotalTxBytes()
+        var lastT = android.os.SystemClock.elapsedRealtime()
+        while (true) {
+            kotlinx.coroutines.delay(1000)
+            val now = android.os.SystemClock.elapsedRealtime()
+            val r = android.net.TrafficStats.getTotalRxBytes()
+            val tt = android.net.TrafficStats.getTotalTxBytes()
+            val dt = (now - lastT).coerceAtLeast(1) / 1000.0
+            if (r >= 0 && lr >= 0) down = Math.max(0.0, (r - lr) / dt).toLong()
+            if (tt >= 0 && lt >= 0) up = Math.max(0.0, (tt - lt) / dt).toLong()
+            lr = r; lt = tt; lastT = now
+        }
+    }
+    Card {
+        Text(t("Live speed"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth()) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.ArrowDownward, null, tint = WifiColor, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(6.dp))
+                Column {
+                    Text(Fmt.bytes(down) + t("/s"), style = MaterialTheme.typography.titleMedium)
+                    Text(t("Download"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.ArrowUpward, null, tint = MobileColor, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(6.dp))
+                Column {
+                    Text(Fmt.bytes(up) + t("/s"), style = MaterialTheme.typography.titleMedium)
+                    Text(t("Upload"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
     }
 }

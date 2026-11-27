@@ -63,7 +63,11 @@ adb shell input keyevent KEYCODE_HOME; adb shell am start -n $P/.MainActivity; s
 adb shell cat /proc/net/dev | grep wlan0 > out/procnet_before.txt; date +%s > out/t_before.txt
 echo "BEFORE" > out/acc.txt; dump >> out/acc.txt
 adb exec-out screencap -p > out/acc0.png
-timeout 200 adb shell "nc 10.0.2.2 8001 > /dev/null" > out/wget1.txt 2>&1
+(timeout 200 adb shell "nc 10.0.2.2 8001 > /dev/null" > out/wget1.txt 2>&1) &
+NCPID=$!
+sleep 10; adb exec-out screencap -p > out/speed1.png; dump > out/speed1.txt
+sleep 5; adb exec-out screencap -p > out/speed2.png; dump > out/speed2.txt
+wait $NCPID
 adb shell am start -n $P/.MainActivity; sleep 20
 adb shell cat /proc/net/dev | grep wlan0 > out/procnet_after.txt
 echo "AFTER_1500000000_BYTES_PAYLOAD" >> out/acc.txt; dump >> out/acc.txt
