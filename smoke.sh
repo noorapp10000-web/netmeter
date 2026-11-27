@@ -38,14 +38,14 @@ adb exec-out screencap -p > out/s5_settings_bottom.png
 tap $((W*12/100)) $Y; adb exec-out screencap -p > out/s6_overview2.png
 # Known-transfer accuracy test: 100 MB (104857600 B) and 300 MB from host
 mkdir -p srv && head -c 104857600 /dev/urandom > srv/100.bin && head -c 314572800 /dev/urandom > srv/300.bin
-(cd srv && python3 -m http.server 8000 >/dev/null 2>&1 &)
+(cd srv && setsid nohup python3 -m http.server 8000 >/dev/null 2>&1 </dev/null &)
 sleep 2
 dump() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml | grep -o 'text="[^"]*"' | head -60 | tr '\n' ' '; echo; }
 adb shell input keyevent KEYCODE_HOME; adb shell am start -n $P/.MainActivity; sleep 5
 echo "BEFORE" > out/acc.txt; dump >> out/acc.txt
 adb exec-out screencap -p > out/acc0.png
-adb shell "toybox wget -q -O /dev/null http://10.0.2.2:8000/100.bin" > out/wget1.txt 2>&1
-adb shell "toybox wget -q -O /dev/null http://10.0.2.2:8000/300.bin" > out/wget2.txt 2>&1
+timeout 120 adb shell "toybox wget -q -O /dev/null http://10.0.2.2:8000/100.bin" > out/wget1.txt 2>&1
+timeout 120 adb shell "toybox wget -q -O /dev/null http://10.0.2.2:8000/300.bin" > out/wget2.txt 2>&1
 adb shell am start -n $P/.MainActivity; sleep 20
 echo "AFTER_400MB_KNOWN" >> out/acc.txt; dump >> out/acc.txt
 adb exec-out screencap -p > out/acc1.png
@@ -60,4 +60,15 @@ adb shell dumpsys notification --noredact | grep -E "pkg=$P|NotificationRecord" 
 adb logcat -d > out/logcat_full.txt
 grep -E "AndroidRuntime|FATAL|Process: $P" out/logcat_full.txt > out/crash.txt
 adb shell pidof $P > out/pid.txt
+# Phase C: real midnight delivery test by moving the clock to 23:59:40
+adb root >/dev/null 2>&1; sleep 3
+adb shell settings put global auto_time 0
+adb shell "date 112723592026.40" > out/c_date.txt 2>&1
+adb shell cmd notification cancel_all >/dev/null 2>&1
+sleep 40
+adb shell dumpsys alarm | grep -B1 -A3 $P > out/c_alarm.txt
+adb shell dumpsys notification --noredact | grep -A12 "pkg=$P" > out/c_notif.txt
+adb exec-out screencap -p > out/c_shade.png
+adb shell cmd statusbar expand-notifications; sleep 2; adb exec-out screencap -p > out/c_shade2.png
+adb logcat -d | grep -i "netmeter" | grep -iE "alarm|exception|error" | tail -20 > out/c_log.txt
 exit 0
