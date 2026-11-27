@@ -1,0 +1,233 @@
+package com.seif.netmeter
+
+import android.app.AppOpsManager
+import android.app.Application
+import android.app.PendingIntent
+import android.app.usage.NetworkStats
+import android.app.usage.NetworkStatsManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.net.ConnectivityManager
+import android.net.NetworkRequest
+import android.net.wifi.WifiManager
+import android.os.Process
+import android.util.Log
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import java.util.Calendar
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+
+const val NET_MOBILE = "mobile"
+const val NET_WIFI_UNKNOWN = "wifi:?"
+private const val T_MOBILE = ConnectivityManager.TYPE_MOBILE
+private const val T_WIFI = ConnectivityManager.TYPE_WIFI
+
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Scheduler.setup(this)
+    }
+}
+
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "usage.db", null, 1) {
+    override fun onCreate(d: SQLiteDatabase) {
+        d.execSQL("CREATE TABLE usage(ts INTEGER NOT NULL, net TEXT NOT NULL, uid INTEGER NOT NULL, rxb INTEGER NOT NULL, txb INTEGER NOT NULL)")
+        d.execSQL("CREATE INDEX i_ts ON usage(ts)")
+        d.execSQL("CREATE TABLE base(type INTEGER NOT NULL, uid INTEGER NOT NULL, rxb INTEGER NOT NULL, txb INTEGER NOT NULL, PRIMARY KEY(type, uid))")
+    }
+    override fun onUpgrade(d: SQLiteDatabase, o: Int, n: Int) {}
+    companion object {
+        @Volatile private var inst: Db? = null
+        fun get(ctx: Context): Db = inst ?: synchronized(this) { inst ?: Db(ctx).also { inst = it } }
+    }
+}
+
+object Perm {
+    fun hasUsageAccess(ctx: Context): Boolean {
+        val ops = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+        val mode = ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+    fun hasLocation(ctx: Context) =
+        ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    fun hasBgLocation(ctx: Context) =
+        ctx.checkSelfPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+}
+
+object Collector {
+    private val lock = Any()
+
+    fun collect(ctx: Context) {
+        synchronized(lock) {
+            try { doCollect(ctx.applicationContext) } catch (e: Throwable) { Log.e("NetMeter", "collect failed", e) }
+        }
+    }
+
+    private fun summary(nsm: NetworkStatsManager, type: Int, from: Long, to: Long): Map<Int, LongArray> {
+        val m = HashMap<Int, LongArray>()
+        val s = nsm.querySummary(type, null, from, to)
+        val b = NetworkStats.Bucket()
+        while (s.hasNextBucket()) {
+            s.getNextBucket(b)
+            val a = m.getOrPut(b.uid) { LongArray(2) }
+            a[0] += b.rxBytes
+            a[1] += b.txBytes
+        }
+        s.close()
+        return m
+    }
+
+    /** Label of the Wi-Fi we're on right now ("wifi:NAME"), or null when Wi-Fi is not connected. */
+    @Suppress("DEPRECATION")
+    private fun currentWifi(ctx: Context, p: android.content.SharedPreferences): String? {
+        val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        val info = try { wm.connectionInfo } catch (e: Throwable) { null } ?: return null
+        if (info.networkId == -1) return null
+        val raw = info.ssid ?: ""
+        val known = raw.isNotEmpty() && raw != "<unknown ssid>" && raw != "0x"
+        if (known) {
+            val name = raw.removeSurrounding("\"")
+            p.edit().putInt("lastNetId", info.networkId).putString("lastSsidForId", "wifi:$name").apply()
+            return "wifi:$name"
+        }
+        // SSID hidden (no location permission in background): reuse the name if it's the same saved network
+        if (p.getInt("lastNetId", -2) == info.networkId) {
+            p.getString("lastSsidForId", null)?.let { return it }
+        }
+        return NET_WIFI_UNKNOWN
+    }
+
+    private fun loadBase(db: SQLiteDatabase, type: Int): Map<Int, LongArray> {
+        val m = HashMap<Int, LongArray>()
+        db.rawQuery("SELECT uid, rxb, txb FROM base WHERE type=?", arrayOf(type.toString())).use { c ->
+            while (c.moveToNext()) m[c.getInt(0)] = longArrayOf(c.getLong(1), c.getLong(2))
+        }
+        return m
+    }
+
+    private fun saveBase(db: SQLiteDatabase, type: Int, totals: Map<Int, LongArray>) {
+        db.delete("base", "type=?", arrayOf(type.toString()))
+        for ((uid, t) in totals) {
+            db.execSQL("INSERT OR REPLACE INTO base(type, uid, rxb, txb) VALUES(?,?,?,?)", arrayOf<Any>(type, uid, t[0], t[1]))
+        }
+    }
+
+    private fun doCollect(ctx: Context) {
+        if (!Perm.hasUsageAccess(ctx)) return
+        val nsm = ctx.getSystemService(Context.NETWORK_STATS_SERVICE) as NetworkStatsManager
+        val db = Db.get(ctx).writableDatabase
+        val p = ctx.getSharedPreferences("nm", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val wifiNow = currentWifi(ctx, p)
+        val end = now + 3_600_000L
+        val wifi = summary(nsm, T_WIFI, 0L, end)
+        val mob = summary(nsm, T_MOBILE, 0L, end)
+
+        db.beginTransaction()
+        try {
+            if (!p.getBoolean("init", false)) {
+                backfill(nsm, db, now)
+                saveBase(db, T_WIFI, wifi)
+                saveBase(db, T_MOBILE, mob)
+                p.edit().putBoolean("init", true).putLong("since", now).apply()
+            } else {
+                val prevWifi = p.getString("lastWifi", "")!!.ifEmpty { NET_WIFI_UNKNOWN }
+                applyDelta(db, T_WIFI, wifi, prevWifi, now)
+                applyDelta(db, T_MOBILE, mob, NET_MOBILE, now)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        if (wifiNow != null) p.edit().putString("lastWifi", wifiNow).apply()
+        p.edit().putLong("lastCollect", now).apply()
+    }
+
+    private fun applyDelta(db: SQLiteDatabase, type: Int, totals: Map<Int, LongArray>, label: String, now: Long) {
+        val base = loadBase(db, type)
+        for ((uid, t) in totals) {
+            val b = base[uid]
+            val dr = if (b == null) t[0] else maxOf(0L, t[0] - b[0])
+            val dt = if (b == null) t[1] else maxOf(0L, t[1] - b[1])
+            if (dr + dt > 0) {
+                db.execSQL("INSERT INTO usage(ts, net, uid, rxb, txb) VALUES(?,?,?,?,?)", arrayOf<Any>(now, label, uid, dr, dt))
+            }
+        }
+        saveBase(db, type, totals)
+    }
+
+    /** One-time import of the last 30 days from Android's own stats (per day). Wi-Fi name is unknown for history. */
+    private fun backfill(nsm: NetworkStatsManager, db: SQLiteDatabase, now: Long) {
+        val cal = Calendar.getInstance()
+        cal.timeInMillis = now
+        cal.set(Calendar.HOUR_OF_DAY, 0); cal.set(Calendar.MINUTE, 0); cal.set(Calendar.SECOND, 0); cal.set(Calendar.MILLISECOND, 0)
+        for (d in 29 downTo 0) {
+            val c2 = cal.clone() as Calendar
+            c2.add(Calendar.DAY_OF_YEAR, -d)
+            val s = c2.timeInMillis
+            val c3 = c2.clone() as Calendar
+            c3.add(Calendar.DAY_OF_YEAR, 1)
+            val e = minOf(c3.timeInMillis, now)
+            if (e <= s) continue
+            val ts = s + 3_600_000L
+            for ((type, label) in listOf(T_WIFI to NET_WIFI_UNKNOWN, T_MOBILE to NET_MOBILE)) {
+                try {
+                    for ((uid, t) in summary(nsm, type, s, e)) {
+                        if (t[0] + t[1] > 0) {
+                            db.execSQL("INSERT INTO usage(ts, net, uid, rxb, txb) VALUES(?,?,?,?,?)", arrayOf<Any>(ts, label, uid, t[0], t[1]))
+                        }
+                    }
+                } catch (ex: Throwable) { Log.e("NetMeter", "backfill", ex) }
+            }
+        }
+    }
+}
+
+class NetReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val pending = goAsync()
+        thread {
+            try { Collector.collect(context) } finally { pending.finish() }
+        }
+    }
+}
+
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        Scheduler.setup(context)
+        val pending = goAsync()
+        thread {
+            try { Collector.collect(context) } finally { pending.finish() }
+        }
+    }
+}
+
+class CollectWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
+    override fun doWork(): Result {
+        Collector.collect(applicationContext)
+        return Result.success()
+    }
+}
+
+object Scheduler {
+    fun setup(ctx: Context) {
+        try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val pi = PendingIntent.getBroadcast(
+                ctx, 11, Intent(ctx, NetReceiver::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+            )
+            cm.registerNetworkCallback(NetworkRequest.Builder().build(), pi)
+        } catch (e: Throwable) { Log.e("NetMeter", "register callback", e) }
+        val req = PeriodicWorkRequestBuilder<CollectWorker>(15, TimeUnit.MINUTES).build()
+        WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("collect", ExistingPeriodicWorkPolicy.KEEP, req)
+    }
+}

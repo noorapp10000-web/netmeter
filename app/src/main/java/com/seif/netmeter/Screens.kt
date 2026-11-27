@@ -1,0 +1,444 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package com.seif.netmeter
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.time.Instant
+import java.time.ZoneOffset
+
+@Composable
+fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askLocation: () -> Unit) {
+    var tab by remember { mutableIntStateOf(0) }
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            if (vm.usageAccess) {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceVariant) {
+                    val items = listOf(
+                        Triple("Overview", Icons.Rounded.Dashboard, 0),
+                        Triple("Networks", Icons.Rounded.Wifi, 1),
+                        Triple("Apps", Icons.Rounded.Apps, 2),
+                    )
+                    items.forEach { (label, icon, i) ->
+                        NavigationBarItem(
+                            selected = tab == i, onClick = { tab = i },
+                            icon = { Icon(icon, null) },
+                            label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        )
+                    }
+                }
+            }
+        },
+    ) { pad ->
+        Box(Modifier.padding(pad).fillMaxSize()) {
+            if (!vm.usageAccess) {
+                PermissionScreen(openUsageSettings)
+            } else {
+                when (tab) {
+                    0 -> Overview(vm, askLocation, goNetworks = { tab = 1 }, goApps = { tab = 2 })
+                    1 -> NetworksTab(vm, open = { k -> vm.setNet(k); tab = 2 })
+                    else -> AppsTab(vm)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PermissionScreen(open: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().padding(28.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(96.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Accent, WifiColor))),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Rounded.DataUsage, null, tint = Color.White, modifier = Modifier.size(48.dp)) }
+        Spacer(Modifier.height(28.dp))
+        Text("NetMeter", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "To count how much data every Wi-Fi network, mobile data and every app uses, Android needs you to grant Usage access once.",
+            style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Spacer(Modifier.height(28.dp))
+        Button(
+            onClick = open, shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+        ) { Text("Grant usage access", style = MaterialTheme.typography.titleMedium) }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "Find NetMeter in the list and turn on Permit usage access. Then come back.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+fun Card(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val m = modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+        .background(MaterialTheme.colorScheme.surfaceVariant)
+        .let { if (onClick != null) it.clickable { onClick() } else it }
+    Column(m.padding(18.dp), content = content)
+}
+
+@Composable
+fun Header(title: String, sub: String? = null) {
+    Column(Modifier.statusBarsPadding().padding(top = 16.dp, bottom = 4.dp)) {
+        Text(title, style = MaterialTheme.typography.headlineMedium)
+        if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun PeriodBar(vm: MainVM) {
+    var showPicker by remember { mutableStateOf(false) }
+    val periods = listOf(Period.Today, Period.Yesterday, Period.Week, Period.Month, Period.Last30)
+    Column {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(periods) { p ->
+                FilterChip(
+                    selected = vm.period == p, onClick = { vm.setPeriod(p) },
+                    label = { Text(p.label) }, shape = RoundedCornerShape(14.dp),
+                )
+            }
+            item {
+                FilterChip(
+                    selected = vm.period is Period.Custom, onClick = { showPicker = true },
+                    label = { Text(if (vm.period is Period.Custom) "Custom" else "Pick dates") },
+                    leadingIcon = { Icon(Icons.Rounded.DateRange, null, Modifier.size(18.dp)) },
+                    shape = RoundedCornerShape(14.dp),
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(vm.period.title(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (showPicker) {
+        val st = rememberDateRangePickerState()
+        DatePickerDialog(
+            onDismissRequest = { showPicker = false },
+            confirmButton = {
+                TextButton(
+                    enabled = st.selectedStartDateMillis != null,
+                    onClick = {
+                        val s = st.selectedStartDateMillis
+                        val e = st.selectedEndDateMillis ?: s
+                        if (s != null && e != null) {
+                            val a = Instant.ofEpochMilli(s).atZone(ZoneOffset.UTC).toLocalDate()
+                            val b = Instant.ofEpochMilli(e).atZone(ZoneOffset.UTC).toLocalDate()
+                            vm.setPeriod(Period.Custom(a, b))
+                        }
+                        showPicker = false
+                    },
+                ) { Text("Apply") }
+            },
+            dismissButton = { TextButton(onClick = { showPicker = false }) { Text("Cancel") } },
+        ) {
+            DateRangePicker(state = st, modifier = Modifier.height(500.dp))
+        }
+    }
+}
+
+@Composable
+fun Hero(vm: MainVM) {
+    val d = vm.data
+    val total = d.wifi + d.mobile
+    val (v, u) = Fmt.split(total)
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
+            .background(Brush.linearGradient(listOf(Color(0xFF4F6BFF), Color(0xFF8B5CF6))))
+            .padding(22.dp)
+    ) {
+        Column {
+            Text(
+                if (vm.netKey == null) "Total used" else Repo.netName(vm.netKey!!),
+                style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.8f),
+            )
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(v, style = MaterialTheme.typography.displayLarge, color = Color.White)
+                Spacer(Modifier.width(8.dp))
+                Text(u, style = MaterialTheme.typography.titleLarge, color = Color.White.copy(alpha = 0.85f), modifier = Modifier.padding(bottom = 8.dp))
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                Stat(Icons.Rounded.ArrowDownward, Fmt.bytes(d.rx))
+                Stat(Icons.Rounded.ArrowUpward, Fmt.bytes(d.tx))
+            }
+            Spacer(Modifier.height(16.dp))
+            SplitBar(d.wifi, d.mobile)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Legend(WifiColor, "Wi-Fi  " + Fmt.bytes(d.wifi))
+                Legend(MobileColor, "Mobile  " + Fmt.bytes(d.mobile))
+            }
+        }
+    }
+}
+
+@Composable
+fun Stat(icon: ImageVector, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(text, style = MaterialTheme.typography.labelLarge, color = Color.White)
+    }
+}
+
+@Composable
+fun Legend(c: Color, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(c))
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = MaterialTheme.typography.labelMedium, color = Color.White)
+    }
+}
+
+@Composable
+fun SplitBar(wifi: Long, mobile: Long) {
+    val t = (wifi + mobile).coerceAtLeast(1).toFloat()
+    Row(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(Color.White.copy(alpha = 0.2f))) {
+        if (wifi > 0) Box(Modifier.fillMaxHeight().weight((wifi / t).coerceAtLeast(0.001f)).background(WifiColor))
+        if (mobile > 0) Box(Modifier.fillMaxHeight().weight((mobile / t).coerceAtLeast(0.001f)).background(MobileColor))
+    }
+}
+
+@Composable
+fun BarChart(days: List<DayBin>) {
+    if (days.isEmpty()) return
+    var sel by remember(days) { mutableIntStateOf(-1) }
+    val max = (days.maxOf { it.total }).coerceAtLeast(1).toFloat()
+    val muted = MaterialTheme.colorScheme.outline
+    Column {
+        val s = days.getOrNull(sel)
+        Text(
+            if (s != null) s.label + "   " + Fmt.bytes(s.total) + "   (Wi-Fi " + Fmt.bytes(s.wifi) + ", Mobile " + Fmt.bytes(s.mobile) + ")"
+            else "Tap a bar for details",
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(10.dp))
+        Canvas(
+            Modifier.fillMaxWidth().height(150.dp).pointerInput(days) {
+                detectTapGestures { off ->
+                    val i = (off.x / size.width * days.size).toInt().coerceIn(0, days.size - 1)
+                    sel = if (sel == i) -1 else i
+                }
+            }
+        ) {
+            val n = days.size
+            val slot = size.width / n
+            val bw = (slot * 0.62f).coerceAtMost(40f)
+            drawLine(muted, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 2f)
+            days.forEachIndexed { i, d ->
+                val x = i * slot + (slot - bw) / 2
+                val a = if (sel == -1 || sel == i) 1f else 0.3f
+                val hW = d.wifi / max * (size.height - 4f)
+                val hM = d.mobile / max * (size.height - 4f)
+                if (hW > 0f) drawRoundRect(WifiColor.copy(alpha = a), Offset(x, size.height - 2f - hW), Size(bw, hW), CornerRadius(bw / 4))
+                if (hM > 0f) drawRoundRect(MobileColor.copy(alpha = a), Offset(x, size.height - 2f - hW - hM), Size(bw, hM), CornerRadius(bw / 4))
+            }
+        }
+        if (days.size > 1) {
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(days.first().label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(days.last().label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+fun SectionTitle(text: String, action: String? = null, onAction: () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        if (action != null) TextButton(onClick = onAction) { Text(action) }
+    }
+}
+
+@Composable
+fun NetItem(n: NetRow, total: Long, onClick: () -> Unit) {
+    val color = if (n.isWifi) WifiColor else MobileColor
+    Card(onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(46.dp).clip(RoundedCornerShape(16.dp)).background(color.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                Icon(if (n.isWifi) Icons.Rounded.Wifi else Icons.Rounded.SignalCellularAlt, null, tint = color)
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(n.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Down " + Fmt.bytes(n.rx) + "   Up " + Fmt.bytes(n.tx), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(Fmt.bytes(n.total), style = MaterialTheme.typography.titleMedium)
+        }
+        Spacer(Modifier.height(12.dp))
+        Progress(n.total.toFloat() / total.coerceAtLeast(1), color)
+    }
+}
+
+@Composable
+fun Progress(f: Float, color: Color) {
+    Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(color.copy(alpha = 0.15f))) {
+        Box(Modifier.fillMaxHeight().fillMaxWidth(f.coerceIn(0.01f, 1f)).clip(RoundedCornerShape(3.dp)).background(color))
+    }
+}
+
+@Composable
+fun AppItem(a: AppRow, total: Long) {
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (a.icon != null) {
+                Image(a.icon, null, Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
+            } else {
+                Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.outline), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Rounded.Android, null)
+                }
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(a.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("Down " + Fmt.bytes(a.rx) + "   Up " + Fmt.bytes(a.tx), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(Fmt.bytes(a.total), style = MaterialTheme.typography.titleMedium)
+        }
+        Spacer(Modifier.height(12.dp))
+        Progress(a.total.toFloat() / total.coerceAtLeast(1), Accent)
+    }
+}
+
+@Composable
+fun LocationBanner(vm: MainVM, ask: () -> Unit) {
+    if (vm.location && vm.bgLocation) return
+    Card(onClick = ask) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.LocationOn, null, tint = Accent)
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text(
+                    if (!vm.location) "Show Wi-Fi names" else "Keep Wi-Fi names in background",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    if (!vm.location) "Android only gives an app the Wi-Fi name with Location permission. Your location is never read or stored."
+                    else "Choose Allow all the time, so names are recorded even when the app is closed.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun Overview(vm: MainVM, askLocation: () -> Unit, goNetworks: () -> Unit, goApps: () -> Unit) {
+    val d = vm.data
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
+        item { Header("Data usage", "Every network, every app") }
+        item { PeriodBar(vm) }
+        item { LocationBanner(vm, askLocation) }
+        item { Hero(vm) }
+        item {
+            Card {
+                Text("Daily usage", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(10.dp))
+                BarChart(d.days)
+            }
+        }
+        item { SectionTitle("Networks", "See all", goNetworks) }
+        val tot = d.nets.sumOf { it.total }
+        items(d.nets.take(3)) { n -> NetItem(n, tot) { vm.setNet(n.key); goApps() } }
+        if (d.nets.isEmpty()) item { EmptyNote() }
+        item { SectionTitle("Top apps", "See all", goApps) }
+        val atot = d.apps.sumOf { it.total }
+        items(d.apps.take(5)) { a -> AppItem(a, atot) }
+    }
+}
+
+@Composable
+fun EmptyNote() {
+    Text(
+        "No usage recorded in this period yet. Wi-Fi names are tracked from the moment you installed the app. Older history appears under mobile data and one combined Wi-Fi entry.",
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+fun NetworksTab(vm: MainVM, open: (String) -> Unit) {
+    val d = vm.data
+    val tot = d.nets.sumOf { it.total }
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
+        item { Header("Networks", "Tap a network to see its apps") }
+        item { PeriodBar(vm) }
+        if (d.nets.isEmpty()) item { EmptyNote() }
+        items(d.nets) { n -> NetItem(n, tot) { open(n.key) } }
+    }
+}
+
+@Composable
+fun AppsTab(vm: MainVM) {
+    val d = vm.data
+    val tot = d.apps.sumOf { it.total }
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
+        item { Header("Apps", if (vm.netKey == null) "All networks" else Repo.netName(vm.netKey!!)) }
+        item { PeriodBar(vm) }
+        item {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { FilterChip(selected = vm.netKey == null, onClick = { vm.setNet(null) }, label = { Text("All networks") }, shape = RoundedCornerShape(14.dp)) }
+                items(d.nets) { n ->
+                    FilterChip(selected = vm.netKey == n.key, onClick = { vm.setNet(n.key) }, label = { Text(n.name, maxLines = 1) }, shape = RoundedCornerShape(14.dp))
+                }
+                if (vm.netKey != null && d.nets.none { it.key == vm.netKey }) {
+                    item { FilterChip(selected = true, onClick = { vm.setNet(null) }, label = { Text(Repo.netName(vm.netKey!!)) }, shape = RoundedCornerShape(14.dp)) }
+                }
+            }
+        }
+        item {
+            Text("Total " + Fmt.bytes(tot), style = MaterialTheme.typography.titleMedium)
+        }
+        if (d.apps.isEmpty()) item { EmptyNote() }
+        items(d.apps) { a -> AppItem(a, tot) }
+    }
+}
