@@ -144,6 +144,12 @@ fun Onboarding(vm: MainVM, askUsage: () -> Unit, askFine: () -> Unit, askNotif: 
                         Button(onClick = st.act, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
                             Text(st.button, style = MaterialTheme.typography.titleMedium)
                         }
+                        run {
+                            val c = LocalContext.current
+                            Spacer(Modifier.height(10.dp))
+                            Text(t("Android says 'restricted' or blocks it? Open App info, tap the 3 dots, choose 'Allow restricted settings', then try again."), style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFB547))
+                            androidx.compose.material3.TextButton(onClick = { openAppSettings(c) }) { Text(t("Open App info")) }
+                        }
                         if (i == 0) {
                             Spacer(Modifier.height(8.dp))
                             Text(t("Find NetMeter in the list and turn on Permit usage access. Then come back."), style = MaterialTheme.typography.bodySmall, color = Color(0xFF8E9ABB))
