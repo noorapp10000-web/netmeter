@@ -38,6 +38,15 @@ import kotlinx.coroutines.withContext
 
 class MainVM(app: Application) : AndroidViewModel(app) {
     var tab by mutableStateOf(0)
+    var limitDayMb by mutableStateOf(Notifs.limitDayMb(app))
+    var limitMonthMb by mutableStateOf(Notifs.limitMonthMb(app))
+    fun setLimits(day: Int? = null, month: Int? = null) {
+        val e = getApplication<Application>().getSharedPreferences("nm", android.content.Context.MODE_PRIVATE).edit()
+        if (day != null) { limitDayMb = day; e.putInt("limit_day", day).remove("lim_d_state") }
+        if (month != null) { limitMonthMb = month; e.putInt("limit_month", month).remove("lim_m_state") }
+        e.apply()
+        reload(true)
+    }
     var period by mutableStateOf<Period>(Period.Today)
     var netKey by mutableStateOf<String?>(null)
     var data by mutableStateOf(UiData())

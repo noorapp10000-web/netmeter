@@ -69,7 +69,7 @@ object Collector {
 
     fun collect(ctx: Context, stamp: Long? = null) {
         synchronized(lock) {
-            try { doCollect(ctx.applicationContext, stamp) } catch (e: Throwable) { Log.e("NetMeter", "collect failed", e) }
+            try { doCollect(ctx.applicationContext, stamp); Notifs.checkLimits(ctx.applicationContext) } catch (e: Throwable) { Log.e("NetMeter", "collect failed", e) }
         }
     }
 

@@ -66,6 +66,58 @@ object Notifs {
         am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
     }
 
+    fun limitDayMb(ctx: Context) = ctx.getSharedPreferences("nm", Context.MODE_PRIVATE).getInt("limit_day", 0)
+    fun limitMonthMb(ctx: Context) = ctx.getSharedPreferences("nm", Context.MODE_PRIVATE).getInt("limit_month", 0)
+
+    private fun post(ctx: Context, id: Int, title: String, text: String) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel(CH, "NetMeter", NotificationManager.IMPORTANCE_DEFAULT))
+        val pi = PendingIntent.getActivity(
+            ctx, 24, Intent(ctx, MainActivity::class.java).apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val n = NotificationCompat.Builder(ctx, CH).setSmallIcon(R.drawable.ic_notif).setContentTitle(title).setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text)).setContentIntent(pi).setAutoCancel(true).build()
+        nm.notify(id, n)
+    }
+
+    private fun check(ctx: Context, key: String, stateKey: String, id: Int, limitMb: Int, used: Long, period: String) {
+        if (limitMb <= 0) return
+        val limit = limitMb * 1_000_000L
+        val level = if (used >= limit) 2 else if (used >= limit * 9 / 10) 1 else 0
+        val p = ctx.getSharedPreferences("nm", Context.MODE_PRIVATE)
+        val st = p.getString(stateKey, "") ?: ""
+        val prevLevel = if (st.startsWith("$period:")) st.substringAfter(":").toIntOrNull() ?: 0 else 0
+        if (level > prevLevel) {
+            p.edit().putString(stateKey, "$period:$level").apply()
+            val title = if (level == 2) t("Data limit reached") else t("Data limit almost reached")
+            val text = String.format(Lang.locale(), t(if (key == "d") "You have used %s of your %s daily limit." else "You have used %s of your %s monthly limit."), Fmt.bytes(used), Fmt.bytes(limit))
+            post(ctx, id, title, text)
+        }
+    }
+
+    /** Called after every collection: alerts at 90% and 100% of the daily and monthly limits. */
+    fun checkLimits(ctx: Context) {
+        try {
+            val zone = java.time.ZoneId.systemDefault()
+            val today = java.time.LocalDate.now(zone)
+            val now = System.currentTimeMillis()
+            val dMb = limitDayMb(ctx)
+            val mMb = limitMonthMb(ctx)
+            if (dMb > 0) {
+                val s = today.atStartOfDay(zone).toInstant().toEpochMilli()
+                check(ctx, "d", "lim_d_state", 8, dMb, Repo.sum(ctx, s, now + 1), today.toString())
+            }
+            if (mMb > 0) {
+                val s = today.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                check(ctx, "m", "lim_m_state", 9, mMb, Repo.sum(ctx, s, now + 1), today.year.toString() + "-" + today.monthValue)
+            }
+        } catch (e: Throwable) { android.util.Log.e("NetMeter", "limits", e) }
+    }
+
     /** Posts the total of the day that just ended (the alarm fires at 00:00). */
     fun show(ctx: Context, dayStart: Long, dayEnd: Long) {
         if (Build.VERSION.SDK_INT >= 33 &&

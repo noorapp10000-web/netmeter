@@ -17,7 +17,7 @@ object Lang {
         code = c
         ctx.getSharedPreferences("nm", Context.MODE_PRIVATE).edit().putString("lang", c).apply()
     }
-    fun locale(): Locale = Locale(code)
+    fun locale(): Locale = Locale.forLanguageTag(code + "-u-nu-latn")
     val rtl: Boolean get() = code == "ar"
 }
 
@@ -123,4 +123,28 @@ val TR: Map<String, Array<String>> = mapOf(
     "Today's data usage" to arrayOf("استهلاك النهارده", "Consommation du jour", "Heutiger Datenverbrauch", "Consumo de hoy", "Bugünkü veri kullanımı"),
     "You used %s today across all networks" to arrayOf("استهلكت النهارده %s من كل الشبكات", "Vous avez utilisé %s aujourd'hui sur tous les réseaux", "Du hast heute %s über alle Netzwerke verbraucht", "Hoy usaste %s en todas las redes", "Bugün tüm ağlarda %s kullandın"),
     "Allow notifications" to arrayOf("السماح بالإشعارات", "Autoriser les notifications", "Benachrichtigungen erlauben", "Permitir notificaciones", "Bildirimlere izin ver"),
+    "Designed and developed by Seif Kamel" to arrayOf("تصميم وتطوير سيف كامل", "Conçu et développé par Seif Kamel", "Entworfen und entwickelt von Seif Kamel", "Diseñado y desarrollado por Seif Kamel", "Seif Kamel tarafından tasarlandı ve geliştirildi"),
+    "Installed on" to arrayOf("تاريخ ووقت التثبيت", "Installée le", "Installiert am", "Instalada el", "Kurulum zamanı"),
+    "Counting since" to arrayOf("العد بدأ من", "Comptage depuis", "Zählung seit", "Contando desde", "Sayım başlangıcı"),
+    "Monthly data limit" to arrayOf("حد الاستهلاك الشهري", "Limite mensuelle de données", "Monatliches Datenlimit", "Límite mensual de datos", "Aylık veri sınırı"),
+    "Off" to arrayOf("إيقاف", "Désactivé", "Aus", "Desactivado", "Kapalı"),
+    "Used %s of %s" to arrayOf("استهلكت %s من %s", "%s utilisés sur %s", "%s von %s verbraucht", "Usado %s de %s", "%s / %s kullanıldı"),
+    "%s left" to arrayOf("متبقي %s", "%s restants", "%s übrig", "Quedan %s", "%s kaldı"),
+    "Over the limit by %s" to arrayOf("تعديت الحد بـ %s", "Limite dépassée de %s", "Limit um %s überschritten", "Límite superado por %s", "Sınır %s aşıldı"),
+    "Get an alert at 90% and 100% of the limit." to arrayOf("هيجيلك تنبيه عند ٩٠٪ و١٠٠٪ من الحد.", "Alerte à 90 % et 100 % de la limite.", "Warnung bei 90 % und 100 % des Limits.", "Aviso al 90 % y al 100 % del límite.", "Sınırın %90 ve %100'ünde uyarı alırsın."),
+    "Data limit reached" to arrayOf("وصلت لحد الاستهلاك", "Limite de données atteinte", "Datenlimit erreicht", "Límite de datos alcanzado", "Veri sınırına ulaşıldı"),
+    "Data limit almost reached" to arrayOf("قربت توصل لحد الاستهلاك", "Limite de données bientôt atteinte", "Datenlimit fast erreicht", "Casi alcanzas el límite de datos", "Veri sınırına yaklaştın"),
+    "You have used %s of your %s monthly limit." to arrayOf("استهلكت %s من حدك الشهري %s.", "Vous avez utilisé %s de votre limite mensuelle de %s.", "Du hast %s deines Monatslimits von %s verbraucht.", "Has usado %s de tu límite mensual de %s.", "Aylık %2$s sınırının %1$s kadarını kullandın."),
+    "Daily average" to arrayOf("المتوسط اليومي", "Moyenne par jour", "Tagesdurchschnitt", "Promedio diario", "Günlük ortalama"),
+    "Peak day" to arrayOf("أعلى يوم", "Jour le plus chargé", "Spitzentag", "Día de mayor uso", "En yoğun gün"),
+    "Search apps" to arrayOf("ابحث عن تطبيق", "Rechercher une appli", "App suchen", "Buscar app", "Uygulama ara"),
+    "Start date" to arrayOf("من", "Début", "Start", "Inicio", "Başlangıç"),
+    "End date" to arrayOf("إلى", "Fin", "Ende", "Fin", "Bitiş"),
+    "Select a start day, then an end day" to arrayOf("اختار يوم البداية وبعدين يوم النهاية", "Choisissez le jour de début, puis de fin", "Wähle Starttag, dann Endtag", "Elige el día de inicio y luego el final", "Önce başlangıç, sonra bitiş gününü seç"),
+    "Select dates" to arrayOf("اختار الفترة", "Choisir les dates", "Zeitraum wählen", "Elegir fechas", "Tarihleri seç"),
+    "No apps found" to arrayOf("مفيش تطبيقات", "Aucune appli trouvée", "Keine Apps gefunden", "No se encontraron apps", "Uygulama bulunamadı"),
+    "Insights" to arrayOf("ملخص", "Aperçu rapide", "Einblicke", "Resumen rápido", "Özet"),
+    "Tracking" to arrayOf("التتبع", "Suivi", "Erfassung", "Seguimiento", "Takip"),
+    "You have used %s of your %s daily limit." to arrayOf("استهلكت %s من حدك اليومي %s.", "Vous avez utilisé %s de votre limite quotidienne de %s.", "Du hast %s deines Tageslimits von %s verbraucht.", "Has usado %s de tu límite diario de %s.", "Günlük %2$s sınırının %1$s kadarını kullandın."),
+    "Daily data limit" to arrayOf("حد الاستهلاك اليومي", "Limite quotidienne de données", "Tägliches Datenlimit", "Límite diario de datos", "Günlük veri sınırı"),
 )

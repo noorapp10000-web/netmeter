@@ -161,35 +161,15 @@ fun PeriodBar(vm: MainVM) {
         val pctx = LocalContext.current
         val sinceMs = pctx.getSharedPreferences("nm", android.content.Context.MODE_PRIVATE).getLong("since", 0L)
         val z = java.time.ZoneId.systemDefault()
-        val installDay = if (sinceMs > 0) Instant.ofEpochMilli(sinceMs).atZone(z).toLocalDate() else java.time.LocalDate.now(z)
-        val minUtc = installDay.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        val maxUtc = java.time.LocalDate.now(z).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        val st = rememberDateRangePickerState(
-            selectableDates = object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis in minUtc..maxUtc
-            }
+        val today = java.time.LocalDate.now(z)
+        val installDay = if (sinceMs > 0) Instant.ofEpochMilli(sinceMs).atZone(z).toLocalDate() else today
+        val cur = vm.period
+        RangeCalendarDialog(
+            minDate = installDay, maxDate = today,
+            initial = if (cur is Period.Custom) cur.from to cur.to else null,
+            onApply = { a, b -> vm.choosePeriod(Period.Custom(a, b)); showPicker = false },
+            onDismiss = { showPicker = false },
         )
-        DatePickerDialog(
-            onDismissRequest = { showPicker = false },
-            confirmButton = {
-                TextButton(
-                    enabled = st.selectedStartDateMillis != null,
-                    onClick = {
-                        val s = st.selectedStartDateMillis
-                        val e = st.selectedEndDateMillis ?: s
-                        if (s != null && e != null) {
-                            val a = Instant.ofEpochMilli(s).atZone(ZoneOffset.UTC).toLocalDate()
-                            val b = Instant.ofEpochMilli(e).atZone(ZoneOffset.UTC).toLocalDate()
-                            vm.choosePeriod(Period.Custom(a, b))
-                        }
-                        showPicker = false
-                    },
-                ) { Text(t("Apply")) }
-            },
-            dismissButton = { TextButton(onClick = { showPicker = false }) { Text(t("Cancel")) } },
-        ) {
-            DateRangePicker(state = st, modifier = Modifier.height(500.dp))
-        }
     }
 }
 
@@ -401,8 +381,12 @@ fun AppItem(a: AppRow, total: Long) {
             if (a.icon != null) {
                 Image(a.icon, null, Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
             } else {
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.outline), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Android, null)
+                Box(
+                    Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFF4F6BFF), Color(0xFF8B5CF6)))),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(a.name.trim().firstOrNull()?.uppercase() ?: "?", color = Color.White, style = MaterialTheme.typography.titleMedium)
                 }
             }
             Spacer(Modifier.width(14.dp))
@@ -453,6 +437,14 @@ fun Overview(vm: MainVM, askLocation: () -> Unit, goNetworks: () -> Unit, goApps
         item { LocationBanner(vm, askLocation) }
         item { Hero(vm) }
         item {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                InsightCard(Modifier.weight(1f), Icons.Rounded.Speed, t("Daily average"), Fmt.bytes(d.avg))
+                InsightCard(Modifier.weight(1f), Icons.Rounded.Whatshot, t("Peak day"), Fmt.bytes(d.peakBytes), if (d.peakBytes > 0) d.peakLabel else null)
+            }
+        }
+        if (vm.limitDayMb > 0) item { LimitCard(t("Daily data limit"), d.dayTotal, vm.limitDayMb * 1_000_000L) }
+        if (vm.limitMonthMb > 0) item { LimitCard(t("Monthly data limit"), d.monthTotal, vm.limitMonthMb * 1_000_000L) }
+        item {
             Card {
                 Text(t("Daily usage"), style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(10.dp))
@@ -497,6 +489,8 @@ fun NetworksTab(vm: MainVM, open: (String) -> Unit) {
 fun AppsTab(vm: MainVM) {
     val d = vm.data
     val tot = d.apps.sumOf { it.total }
+    var query by remember { mutableStateOf("") }
+    val shownApps = if (query.isBlank()) d.apps else d.apps.filter { it.name.contains(query.trim(), ignoreCase = true) }
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -515,11 +509,13 @@ fun AppsTab(vm: MainVM) {
                 }
             }
         }
+        item { SearchField(query, { query = it }) }
         item {
             Text(t("Total ") + Fmt.bytes(tot), style = MaterialTheme.typography.titleMedium)
         }
         if (d.apps.isEmpty()) item { EmptyNote() }
-        items(d.apps) { a -> AppItem(a, tot) }
+        else if (shownApps.isEmpty()) item { Text(t("No apps found"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        items(shownApps) { a -> AppItem(a, tot) }
     }
 }
 
@@ -538,10 +534,17 @@ fun SettingsTab(vm: MainVM) {
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
+    val fmt = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy  -  hh:mm a", Lang.locale())
+    val zone = java.time.ZoneId.systemDefault()
+    val installMs = remember {
+        try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).firstInstallTime } catch (e: Throwable) { 0L }
+    }
+    val sinceMs = ctx.getSharedPreferences("nm", android.content.Context.MODE_PRIVATE).getLong("since", 0L)
+    fun fmtTime(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone).format(fmt)
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        contentPadding = PaddingValues(bottom = 24.dp),
+        contentPadding = PaddingValues(bottom = 28.dp),
     ) {
         item { Header(t("Settings")) }
         item { SectionTitle(t("Notifications")) }
@@ -549,7 +552,7 @@ fun SettingsTab(vm: MainVM) {
             Card {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(t("Daily total at 12:00"), style = MaterialTheme.typography.titleMedium)
+                        Text(t("Daily total at 12:00 AM"), style = MaterialTheme.typography.titleMedium)
                         Text(
                             t("Every day at 12:00 AM you get the day's total across all networks."),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -577,6 +580,22 @@ fun SettingsTab(vm: MainVM) {
                 }
             }
         }
+        item { SectionTitle(t("Daily data limit")) }
+        item {
+            Card {
+                Text(t("Get an alert at 90% and 100% of the limit."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                LimitChips(vm.limitDayMb, listOf(0, 500, 1000, 2000, 5000)) { vm.setLimits(day = it) }
+            }
+        }
+        item { SectionTitle(t("Monthly data limit")) }
+        item {
+            Card {
+                Text(t("Get an alert at 90% and 100% of the limit."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                LimitChips(vm.limitMonthMb, listOf(0, 5000, 10000, 20000, 50000, 100000)) { vm.setLimits(month = it) }
+            }
+        }
         item { SectionTitle(t("Language")) }
         item {
             Card {
@@ -592,5 +611,100 @@ fun SettingsTab(vm: MainVM) {
                 }
             }
         }
+        item {
+            Column(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(t("Designed and developed by Seif Kamel"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                Spacer(Modifier.height(8.dp))
+                if (installMs > 0) {
+                    Text(t("Installed on") + ": " + fmtTime(installMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (sinceMs > 0) {
+                    Text(t("Counting since") + ": " + fmtTime(sinceMs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchField(value: String, onChange: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(10.dp))
+        Box(Modifier.weight(1f)) {
+            if (value.isEmpty()) Text(t("Search apps"), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyLarge)
+            androidx.compose.foundation.text.BasicTextField(
+                value = value, onValueChange = onChange, singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(Accent),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (value.isNotEmpty()) {
+            Icon(Icons.Rounded.Close, null, Modifier.size(20.dp).clickable { onChange("") }, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+fun InsightCard(modifier: Modifier, icon: ImageVector, label: String, value: String, sub: String? = null) {
+    Column(
+        modifier.clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), RoundedCornerShape(22.dp)).padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Accent, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(value, style = MaterialTheme.typography.titleLarge)
+        if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun LimitCard(title: String, used: Long, limitBytes: Long) {
+    val f = used.toFloat() / limitBytes.coerceAtLeast(1)
+    val color = when {
+        f >= 1f -> Color(0xFFFF5C7A)
+        f >= 0.7f -> MobileColor
+        else -> WifiColor
+    }
+    Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text(Math.round(f * 100).toString() + "%", style = MaterialTheme.typography.titleMedium, color = color)
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            String.format(Lang.locale(), t("Used %s of %s"), Fmt.bytes(used), Fmt.bytes(limitBytes)),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(12.dp))
+        Progress(f, color)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            if (used >= limitBytes) String.format(Lang.locale(), t("Over the limit by %s"), Fmt.bytes(used - limitBytes))
+            else String.format(Lang.locale(), t("%s left"), Fmt.bytes(limitBytes - used)),
+            style = MaterialTheme.typography.labelLarge, color = color,
+        )
+    }
+}
+
+fun limLabel(mb: Int): String = when {
+    mb == 0 -> t("Off")
+    mb < 1000 -> mb.toString() + " " + t("MB")
+    else -> (mb / 1000).toString() + " " + t("GB")
+}
+
+@Composable
+fun LimitChips(current: Int, options: List<Int>, onPick: (Int) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(options) { mb -> FilterChip(selected = current == mb, onClick = { onPick(mb) }, label = { Text(limLabel(mb)) }) }
     }
 }

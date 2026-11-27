@@ -27,6 +27,8 @@ data class UiData(
     val wifi: Long = 0, val mobile: Long = 0,
     val rx: Long = 0, val tx: Long = 0,
     val trackedSince: Long = 0,
+    val dayTotal: Long = 0, val monthTotal: Long = 0,
+    val avg: Long = 0, val peakBytes: Long = 0, val peakLabel: String = "",
 )
 
 sealed class Period(private val key: String) {
@@ -126,6 +128,13 @@ object Repo {
         return name to icon
     }
 
+    fun sum(ctx: Context, from: Long, to: Long): Long {
+        val db = Db.get(ctx).readableDatabase
+        db.rawQuery("SELECT COALESCE(SUM(rxb+txb),0) FROM usage WHERE ts>=? AND ts<?", arrayOf(from.toString(), to.toString())).use { c ->
+            return if (c.moveToFirst()) c.getLong(0) else 0L
+        }
+    }
+
     fun load(ctx: Context, from0: Long, to: Long, netKey: String?): UiData {
         val db = Db.get(ctx).readableDatabase
         val sincePref = ctx.getSharedPreferences("nm", Context.MODE_PRIVATE).getLong("since", 0L)
@@ -189,6 +198,17 @@ object Repo {
         val m = nets.filter { !it.isWifi && (netKey == null || it.key == netKey) }.sumOf { it.total }
         val shown = if (netKey == null) nets else nets.filter { it.key == netKey }
         val since = ctx.getSharedPreferences("nm", Context.MODE_PRIVATE).getLong("since", 0)
-        return UiData(nets, merged, bins, w, m, shown.sumOf { it.rx }, shown.sumOf { it.tx }, since)
+        val nowMs = System.currentTimeMillis()
+        val zone = ZoneId.systemDefault()
+        val todayStart = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
+        val monthStart = LocalDate.now(zone).withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayTotal = sum(ctx, maxOf(todayStart, installStart), nowMs + 1)
+        val monthTotal = sum(ctx, maxOf(monthStart, installStart), nowMs + 1)
+        val spanDays = Math.max(1L, Math.ceil((minOf(to, nowMs) - from).coerceAtLeast(1L) / 86400000.0).toLong())
+        val peak = bins.maxByOrNull { it.total }
+        return UiData(
+            nets, merged, bins, w, m, shown.sumOf { it.rx }, shown.sumOf { it.tx }, since,
+            dayTotal, monthTotal, (w + m) / spanDays, peak?.total ?: 0L, peak?.label ?: "",
+        )
     }
 }
