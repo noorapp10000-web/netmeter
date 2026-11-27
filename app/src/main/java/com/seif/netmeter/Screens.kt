@@ -5,6 +5,14 @@ package com.seif.netmeter
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -110,8 +118,9 @@ fun PermissionScreen(open: () -> Unit) {
 
 @Composable
 fun Card(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val m = modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp))
+    val m = modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
         .background(MaterialTheme.colorScheme.surfaceVariant)
+        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), RoundedCornerShape(22.dp))
         .let { if (onClick != null) it.clickable { onClick() } else it }
     Column(m.padding(18.dp), content = content)
 }
@@ -188,35 +197,61 @@ fun PeriodBar(vm: MainVM) {
 fun Hero(vm: MainVM) {
     val d = vm.data
     val total = d.wifi + d.mobile
-    val (v, u) = Fmt.split(total)
+    val shown by animateFloatAsState(total.toFloat(), tween(800), label = "t")
+    val (v, u) = Fmt.split(shown.toLong())
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp))
             .background(Brush.linearGradient(listOf(Color(0xFF4F6BFF), Color(0xFF8B5CF6))))
-            .padding(22.dp)
     ) {
-        Column {
-            Text(
-                if (vm.netKey == null) t("Total used") else Repo.netName(vm.netKey!!),
-                style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.8f),
-            )
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(v, style = MaterialTheme.typography.displayLarge, color = Color.White)
-                Spacer(Modifier.width(8.dp))
-                Text(u, style = MaterialTheme.typography.titleLarge, color = Color.White.copy(alpha = 0.85f), modifier = Modifier.padding(bottom = 8.dp))
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                Stat(Icons.Rounded.ArrowDownward, Fmt.bytes(d.rx))
-                Stat(Icons.Rounded.ArrowUpward, Fmt.bytes(d.tx))
+        Canvas(Modifier.matchParentSize()) {
+            drawCircle(Color.White.copy(alpha = 0.10f), radius = size.height * 0.55f, center = Offset(size.width * 0.95f, -size.height * 0.1f))
+            drawCircle(Color.White.copy(alpha = 0.07f), radius = size.height * 0.45f, center = Offset(size.width * 0.05f, size.height * 1.05f))
+        }
+        Column(Modifier.padding(22.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (vm.netKey == null) t("Total used") else iso(Repo.netName(vm.netKey!!)),
+                        style = MaterialTheme.typography.labelLarge, color = Color.White.copy(alpha = 0.8f),
+                    )
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(v, style = MaterialTheme.typography.displayLarge, color = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                        Text(u, style = MaterialTheme.typography.titleLarge, color = Color.White.copy(alpha = 0.85f), modifier = Modifier.padding(bottom = 8.dp))
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Stat(Icons.Rounded.ArrowDownward, Fmt.bytes(d.rx))
+                        Stat(Icons.Rounded.ArrowUpward, Fmt.bytes(d.tx))
+                    }
+                }
+                Donut(d.wifi, d.mobile)
             }
             Spacer(Modifier.height(16.dp))
-            SplitBar(d.wifi, d.mobile)
-            Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Legend(WifiColor, t("Wi-Fi  ") + Fmt.bytes(d.wifi))
                 Legend(MobileColor, t("Mobile  ") + Fmt.bytes(d.mobile))
             }
         }
+    }
+}
+
+@Composable
+fun Donut(wifi: Long, mobile: Long) {
+    val tot = (wifi + mobile).coerceAtLeast(1).toFloat()
+    val wf by animateFloatAsState(wifi / tot, tween(900), label = "w")
+    val mf by animateFloatAsState(mobile / tot, tween(900), label = "m")
+    Box(Modifier.size(92.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.fillMaxSize().padding(6.dp)) {
+            val st = 11.dp.toPx()
+            val tl = Offset(st / 2, st / 2)
+            val sz = Size(size.width - st, size.height - st)
+            drawArc(Color.White.copy(alpha = 0.2f), 0f, 360f, false, tl, sz, style = Stroke(st))
+            val gap = if (wf > 0f && mf > 0f) 8f else 0f
+            if (wf > 0f) drawArc(WifiColor, -90f, (360f * wf - gap).coerceAtLeast(1f), false, tl, sz, style = Stroke(st, cap = StrokeCap.Round))
+            if (mf > 0f) drawArc(MobileColor, -90f + 360f * wf, (360f * mf - gap).coerceAtLeast(1f), false, tl, sz, style = Stroke(st, cap = StrokeCap.Round))
+        }
+        Text(Math.round(wf * 100).toString() + "%", style = MaterialTheme.typography.titleMedium, color = Color.White)
     }
 }
 
@@ -252,6 +287,9 @@ fun BarChart(days: List<DayBin>) {
     if (days.isEmpty()) return
     var sel by remember(days) { mutableIntStateOf(-1) }
     val max = (days.maxOf { it.total }).coerceAtLeast(1).toFloat()
+    val grow = remember(days) { Animatable(0f) }
+    LaunchedEffect(days) { grow.animateTo(1f, tween(650)) }
+    val gv = grow.value
     val muted = MaterialTheme.colorScheme.outline
     val rtl = LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     Column {
@@ -274,13 +312,18 @@ fun BarChart(days: List<DayBin>) {
             val n = days.size
             val slot = size.width / n
             val bw = (slot * 0.62f).coerceAtMost(40f)
+            val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 10f))
+            for (k in 1..2) {
+                val y = size.height * k / 3f
+                drawLine(muted.copy(alpha = 0.5f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1.5f, pathEffect = dash)
+            }
             drawLine(muted, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 2f)
             days.forEachIndexed { i, d ->
                 val pos = if (rtl) n - 1 - i else i
                 val x = pos * slot + (slot - bw) / 2
                 val a = if (sel == -1 || sel == i) 1f else 0.3f
-                val hW = d.wifi / max * (size.height - 4f)
-                val hM = d.mobile / max * (size.height - 4f)
+                val hW = d.wifi / max * (size.height - 4f) * gv
+                val hM = d.mobile / max * (size.height - 4f) * gv
                 if (hW > 0f) drawRoundRect(WifiColor.copy(alpha = a), Offset(x, size.height - 2f - hW), Size(bw, hW), CornerRadius(bw / 4))
                 if (hM > 0f) drawRoundRect(MobileColor.copy(alpha = a), Offset(x, size.height - 2f - hW - hM), Size(bw, hM), CornerRadius(bw / 4))
             }
@@ -325,8 +368,29 @@ fun NetItem(n: NetRow, total: Long, onClick: () -> Unit) {
 
 @Composable
 fun Progress(f: Float, color: Color) {
+    val a by animateFloatAsState(f.coerceIn(0.01f, 1f), tween(700), label = "p")
     Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(color.copy(alpha = 0.15f))) {
-        Box(Modifier.fillMaxHeight().fillMaxWidth(f.coerceIn(0.01f, 1f)).clip(RoundedCornerShape(3.dp)).background(color))
+        Box(Modifier.fillMaxHeight().fillMaxWidth(a).clip(RoundedCornerShape(3.dp)).background(color))
+    }
+}
+
+@Composable
+fun FilterChip(
+    selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit,
+    shape: Shape? = null, leadingIcon: (@Composable () -> Unit)? = null,
+) {
+    val bg = if (selected) Accent else MaterialTheme.colorScheme.surfaceVariant
+    val fg = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.clip(RoundedCornerShape(14.dp)).background(bg)
+            .border(1.dp, if (selected) Accent else MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+            .clickable { onClick() }.padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides fg) {
+            if (leadingIcon != null) { leadingIcon(); Spacer(Modifier.width(6.dp)) }
+            ProvideTextStyle(MaterialTheme.typography.labelLarge) { label() }
+        }
     }
 }
 
@@ -344,7 +408,7 @@ fun AppItem(a: AppRow, total: Long) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(iso(a.name), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(t("Down ") + Fmt.bytes(a.rx) + t("   Up ") + Fmt.bytes(a.tx), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t("Down ") + Fmt.bytes(a.rx) + t("   Up ") + Fmt.bytes(a.tx) + "  ·  " + Math.round(a.total * 100f / total.coerceAtLeast(1)) + "%", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(Modifier.width(8.dp))
             Text(Fmt.bytes(a.total), style = MaterialTheme.typography.titleMedium)

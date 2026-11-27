@@ -15,6 +15,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -127,6 +130,8 @@ fun Root() {
     }
     val bgLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.refreshPerms() }
 
+    var showSplash by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+    Box(Modifier.fillMaxSize()) {
     MainScreen(
         vm,
         openUsageSettings = {
@@ -138,4 +143,6 @@ fun Root() {
             else bgLauncher.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         },
     )
+    if (showSplash) Splash { showSplash = false }
+    }
 }
