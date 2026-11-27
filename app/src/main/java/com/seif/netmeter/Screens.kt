@@ -59,6 +59,7 @@ fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askNotif: () -> Unit, 
                         Triple(t("Overview"), Icons.Rounded.Dashboard, 0),
                         Triple(t("Networks"), Icons.Rounded.Wifi, 1),
                         Triple(t("Apps"), Icons.Rounded.Apps, 2),
+                        Triple(t("Settings"), Icons.Rounded.Settings, 3),
                     )
                     items.forEach { (label, icon, i) ->
                         NavigationBarItem(

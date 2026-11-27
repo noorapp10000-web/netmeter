@@ -24,12 +24,6 @@ jobs:
         with:
           name: NetMeter-apk
           path: NetMeter.apk
-      - name: Publish release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release delete latest --yes --cleanup-tag || true
-          gh release create latest NetMeter.apk --title "NetMeter latest" --notes "Latest build ${GITHUB_SHA::7}"
   smoke:
     needs: build
     runs-on: ubuntu-latest
@@ -56,3 +50,18 @@ jobs:
         with:
           name: smoke-out
           path: out
+  publish:
+    needs: [build, smoke]
+    if: contains(github.event.head_commit.message, '[release]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: NetMeter-apk
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest NetMeter.apk --title "NetMeter latest" --notes "Verified build ${GITHUB_SHA::7}"
