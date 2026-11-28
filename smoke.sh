@@ -65,7 +65,8 @@ for n in nodes:
         if bb and bb[1]>ty and bb[3]-bb[1]>150 and bb[2]-bb[0]>500:
             print((bb[0]+bb[2])//2,(bb[1]+bb[3])//2); break")
  if [ -n "$XY" ]; then adb shell input tap $XY; sleep 2; return 0; fi; return 1; }
-# F1: live speed notification toggle + widget pin (Settings tab is open)
+# F1: live speed notification toggle + widget pin
+tap $((W*87/100)) $Y
 for i in 1 2 3 4 5 6; do adb shell input swipe $((W/2)) $((H*30/100)) $((W/2)) $((H*75/100)); sleep 0.5; done
 find_tap "Live speed in notification"; sleep 2
 adb exec-out screencap -p > out/f_speed_toggle.png
@@ -75,6 +76,7 @@ try_tap "Add to home screen" || try_tap "Add automatically" || try_tap "Add"
 sleep 2
 adb shell input keyevent KEYCODE_HOME; sleep 3
 adb exec-out screencap -p > out/f_home_widget.png
+adb shell dumpsys appwidget > out/f_appwidget_full.txt 2>&1; grep -i -B2 -A6 netmeter out/f_appwidget_full.txt > out/f_widget_dump.txt
 adb shell am start -n $P/.MainActivity; sleep 3
 adb shell dumpsys notification --noredact | grep -B2 -A10 "id=41" > out/f_speed_notif_idle.txt
 # Known-transfer accuracy test: 100 MB (104857600 B) and 300 MB from host
@@ -143,6 +145,6 @@ adb shell dumpsys notification --noredact | grep -A12 "pkg=$P" > out/c_notif.txt
 adb exec-out screencap -p > out/c_shade.png
 adb shell cmd statusbar expand-notifications; sleep 2; adb exec-out screencap -p > out/c_shade2.png
 adb logcat -d | grep -i "netmeter" | grep -iE "alarm|exception|error" | tail -20 > out/c_log.txt
-if [ -s out/crash.txt ] || [ -s out/settings_crash.txt ] || [ -s out/a_crash.txt ] || [ ! -s out/pid.txt ]; then echo FAIL > out/verdict.txt; exit 1; fi
+if [ ! -s out/f_speed_notif.txt ] || [ ! -s out/f_widget_dump.txt ] || [ ! -s out/f_limit_notif.txt ] || [ ! -s out/share_card.png ] || [ -s out/crash.txt ] || [ -s out/settings_crash.txt ] || [ -s out/a_crash.txt ] || [ ! -s out/pid.txt ]; then echo FAIL > out/verdict.txt; exit 1; fi
 echo PASS > out/verdict.txt
 exit 0
