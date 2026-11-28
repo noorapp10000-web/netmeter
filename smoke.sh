@@ -162,6 +162,26 @@ adb shell dumpsys notification --noredact | grep -E "pkg=$P|NotificationRecord" 
 adb logcat -d > out/logcat_full.txt
 grep -E "FATAL EXCEPTION|Process: $P" out/logcat_full.txt > out/crash.txt
 adb shell pidof $P > out/pid.txt
+# Phase G: groups UI
+adb logcat -c
+adb shell am start -n $P/.MainActivity; sleep 3
+tap $((W*70/100)) $Y; sleep 2; adb exec-out screencap -p > out/g1_group_empty.png
+try_tap "Create group"; sleep 3; adb exec-out screencap -p > out/g2_group_created.png
+try_tap "Invite"; sleep 3; adb exec-out screencap -p > out/g3_invite_qr.png
+adb shell input keyevent KEYCODE_BACK; sleep 1
+adb exec-out screencap -p > out/g4_after_back.png
+adb shell dumpsys activity services $P | grep -c GroupService > out/g_service.txt
+adb shell appops set $P RUN_ANY_IN_BACKGROUND deny
+adb shell am force-stop $P; sleep 1
+adb shell am start -n $P/.MainActivity; sleep 5
+adb exec-out screencap -p > out/g5_block.png
+adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml | grep -c "NetMeter needs to run in the background" > out/g_block.txt
+adb shell appops set $P RUN_ANY_IN_BACKGROUND allow
+adb shell am force-stop $P; sleep 1
+adb shell am start -n $P/.MainActivity; sleep 5
+adb exec-out screencap -p > out/g6_unblocked.png
+adb logcat -d > out/g_logcat.txt
+grep -E "FATAL EXCEPTION|Process: $P" out/g_logcat.txt > out/g_crash.txt
 # Phase C: real midnight delivery test by moving the clock to 23:59:40
 adb root >/dev/null 2>&1; sleep 3
 adb shell settings put global auto_time 0
