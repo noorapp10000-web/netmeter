@@ -170,8 +170,8 @@ fun Root() {
             try { ctx.startActivity(i) } catch (e: Throwable) { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
         },
         askBattery = {
-            try { ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName))) }
-            catch (e: Throwable) { try { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (e2: Throwable) { openAppSettings(ctx) } }
+            // 1) direct system dialog, 2) phone-maker battery/launch screen, 3) app info
+            if (!BgHealth.openBatteryDialog(ctx)) { if (!BgHealth.openOem(ctx)) openAppSettings(ctx) }
         },
         askBg = { BgHealth.openSettings(ctx, null); vm.refreshPerms() },
         askNotif = { if (android.os.Build.VERSION.SDK_INT >= 33) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) },

@@ -618,17 +618,42 @@ private fun CameraPreview(onCode: (String) -> Unit) {
 /* ----------------------------- background health ----------------------------- */
 
 object BgHealth {
+    /** Manufacturer-specific screens, most specific first. Each is tried with startActivity; any failure falls through to the next. */
     private val oemIntents = listOf(
+        // Huawei / Honor (EMUI 5-10, Magic UI): "App launch" manager, then Protected apps, then startup list
+        "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+        "com.huawei.systemmanager" to "com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity",
+        "com.huawei.systemmanager" to "com.huawei.systemmanager.optimize.process.ProtectActivity",
+        "com.huawei.systemmanager" to "com.huawei.systemmanager.power.ui.HwPowerManagerActivity",
+        "com.hihonor.systemmanager" to "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+        "com.hihonor.systemmanager" to "com.hihonor.systemmanager.optimize.process.ProtectActivity",
+        // Xiaomi / Redmi / Poco (MIUI, HyperOS)
+        "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
+        "com.miui.powerkeeper" to "com.miui.powerkeeper.ui.HiddenAppsConfigActivity",
+        // Oppo / Realme / OnePlus (ColorOS, realme UI, OxygenOS)
         "com.coloros.safecenter" to "com.coloros.safecenter.startupapp.StartupAppListActivity",
         "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+        "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.FakeActivity",
         "com.oppo.safe" to "com.oppo.safe.permission.startup.StartupAppListActivity",
-        "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
+        "com.coloros.oppoguardelf" to "com.coloros.powermanager.fuelgaue.PowerUsageModelActivity",
+        "com.oneplus.security" to "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity",
+        // Vivo / iQOO (Funtouch, OriginOS)
         "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
-        "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+        "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity",
+        "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager",
+        "com.vivo.abe" to "com.vivo.applicationbehaviorengine.ui.ExcessivePowerManagerActivity",
+        // Samsung (One UI)
+        "com.samsung.android.lool" to "com.samsung.android.sm.battery.ui.usage.CheckableAppListActivity",
         "com.samsung.android.lool" to "com.samsung.android.sm.ui.battery.BatteryActivity",
+        "com.samsung.android.sm_cn" to "com.samsung.android.sm.ui.battery.BatteryActivity",
+        // Others
+        "com.asus.mobilemanager" to "com.asus.mobilemanager.autostart.AutoStartActivity",
+        "com.transsion.phonemaster" to "com.cyin.himgr.autostart.AutoStartActivity",
+        "com.letv.android.letvsafe" to "com.letv.android.letvsafe.AutobootManageActivity",
+        "com.meizu.safe" to "com.meizu.safe.security.SHOW_APPSEC",
     )
     private fun p(ctx: Context) = ctx.getSharedPreferences("nm", Context.MODE_PRIVATE)
-    fun isOem(): Boolean = android.os.Build.MANUFACTURER.lowercase() in setOf("oppo", "realme", "oneplus", "xiaomi", "redmi", "poco", "vivo", "huawei", "honor", "samsung")
+    fun isOem(): Boolean = android.os.Build.MANUFACTURER.lowercase() in setOf("oppo", "realme", "oneplus", "xiaomi", "redmi", "poco", "vivo", "iqoo", "huawei", "honor", "samsung", "asus", "tecno", "infinix", "itel", "meizu", "letv", "lenovo", "motorola")
     fun restricted(ctx: Context): Boolean = try { android.os.Build.VERSION.SDK_INT >= 28 && (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isBackgroundRestricted } catch (e: Throwable) { false }
     fun autostartSeen(ctx: Context) = p(ctx).getBoolean("autostart_seen", false)
     /** 5th onboarding step is done when Android does not restrict us, and (on phone brands with an auto-start list) the user visited that list. */
@@ -650,17 +675,28 @@ object BgHealth {
     }
     fun ack(ctx: Context) { p(ctx).edit().putLong("bg_ack", System.currentTimeMillis()).apply() }
 
+    private fun tryStart(ctx: Context, i: Intent): Boolean = try { ctx.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true } catch (e: Throwable) { false }
+
+    /** Direct system dialog that whitelists the app from battery optimization (all Android 6+). */
+    fun openBatteryDialog(ctx: Context): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 23) return false
+        if (tryStart(ctx, Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName)))) return true
+        return tryStart(ctx, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+    }
+
+    /** Phone-maker auto-start / app-launch screen. True when one opened. */
+    fun openOem(ctx: Context): Boolean {
+        for ((pkg, cls) in oemIntents) {
+            if (tryStart(ctx, Intent().setComponent(ComponentName(pkg, cls)))) { p(ctx).edit().putBoolean("autostart_seen", true).apply(); return true }
+        }
+        return false
+    }
+
     fun openSettings(ctx: Context, reason: String?) {
-        if (reason == "battery") {
-            try { ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (e: Throwable) {}
-        }
-        if (isOem()) {
-            for ((pkg, cls) in oemIntents) {
-                try { ctx.startActivity(Intent().setComponent(ComponentName(pkg, cls)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); p(ctx).edit().putBoolean("autostart_seen", true).apply(); return } catch (e: Throwable) {}
-            }
-        }
+        if (reason == "battery" && openBatteryDialog(ctx)) return
+        if (isOem() && openOem(ctx)) return
         for (a in listOf("android.settings.APP_BATTERY_SETTINGS", Settings.ACTION_APPLICATION_DETAILS_SETTINGS)) {
-            try { ctx.startActivity(Intent(a, Uri.parse("package:" + ctx.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); p(ctx).edit().putBoolean("autostart_seen", true).apply(); return } catch (e: Throwable) {}
+            if (tryStart(ctx, Intent(a, Uri.parse("package:" + ctx.packageName)))) { p(ctx).edit().putBoolean("autostart_seen", true).apply(); return }
         }
     }
 }
