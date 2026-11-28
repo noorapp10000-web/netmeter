@@ -19,6 +19,7 @@ m=re.search(r'text=\"$1\"[^>]*bounds=\"\[(\\d+),(\\d+)\]\[(\\d+),(\\d+)\]',x)
 print((int(m.group(1))+int(m.group(3)))//2,(int(m.group(2))+int(m.group(4)))//2) if m else print('')"); if [ -n "$XY" ]; then adb shell input tap $XY; sleep 2; return 0; fi; return 1; }
 adb exec-out screencap -p > out/a3_picker.png
 tapt "Français"; adb exec-out screencap -p > out/a4_picker_fr.png
+adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml | grep -c "text=\"Continuer\"" > out/a_picker_fr_label.txt
 tapt "English"; adb exec-out screencap -p > out/a5_picker_en.png
 tapt "Continue"; sleep 2; adb exec-out screencap -p > out/a6_after_continue.png
 adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml | grep -c "Let's get you set up" > out/a_onb_after_picker.txt

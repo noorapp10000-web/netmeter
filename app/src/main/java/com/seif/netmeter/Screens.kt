@@ -904,6 +904,7 @@ private val CONTINUE = listOf("Continue", "متابعة", "Continuer", "Weiter",
 @Composable
 fun LanguagePicker(onDone: () -> Unit) {
     val ctx = LocalContext.current
+    val label = CONTINUE[Lang.codes.indexOf(Lang.code).coerceAtLeast(0)]
     Box(Modifier.fillMaxSize().background(Color(0xFF0A0E1A))) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp, vertical = 24.dp)) {
             Spacer(Modifier.height(12.dp))
@@ -938,7 +939,7 @@ fun LanguagePicker(onDone: () -> Unit) {
             }
             Spacer(Modifier.height(10.dp))
             Button(onClick = onDone, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(54.dp)) {
-                Text(CONTINUE[Lang.codes.indexOf(Lang.code).coerceAtLeast(0)], style = MaterialTheme.typography.titleMedium)
+                Text(label, style = MaterialTheme.typography.titleMedium)
             }
         }
     }
