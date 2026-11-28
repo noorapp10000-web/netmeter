@@ -307,7 +307,7 @@ class GroupTest {
 
     @Test fun twoGroupsOnDifferentWifiAreIndependent() {
         val a1 = peer("A1"); val a2 = peer("A2"); val m = peer("Ahmed")
-        val g1 = a1.eng.createGroup("HomeNet"); val g2 = a2.eng.createGroup("OfficeNet")
+        a2.env.ssidNow = "OfficeNet"; val g1 = a1.eng.createGroup("HomeNet"); val g2 = a2.eng.createGroup("OfficeNet")
         assertEquals(GRes.OK, m.eng.join(a1.eng.newInvite(g1.gid)!!))
         m.env.ssidNow = "OfficeNet"
         assertEquals(GRes.OK, m.eng.join(a2.eng.newInvite(g2.gid)!!))
