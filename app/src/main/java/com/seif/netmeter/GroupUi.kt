@@ -72,6 +72,7 @@ object GroupUi {
     var pasting by mutableStateOf(false)
     var toast by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
+    var existing by mutableStateOf<GExisting?>(null)
     var confirmLeave by mutableStateOf<String?>(null)
     var confirmRemove by mutableStateOf<Pair<String, String>?>(null)
 
@@ -89,6 +90,7 @@ object GroupUi {
         GRes.NO_ADDRESS -> t("Waiting for the other phone to connect first")
         GRes.TOOK_OVER -> t("You are now the admin")
         GRes.SUPERSEDED -> t("Someone else is now the admin of this group")
+        GRes.GROUP_EXISTS -> t("You are already in a group on this Wi-Fi. Only one group per Wi-Fi is allowed")
     }
 
     fun ago(ts: Long): String {
@@ -121,10 +123,16 @@ object GroupUi {
         GroupManager.init(ctx)
         val ssid = GroupManager.env.ssid()
         if (ssid == null) { toast = t("Connect to a Wi-Fi first. Location permission is needed to read its name"); return }
-        if (GroupManager.store.groups().any { it.role == "admin" && it.ssid == ssid }) { toast = t("You already run a group on this Wi-Fi"); return }
         busy = true
         gthread {
             GroupManager.startServer(ctx)
+            // one group per Wi-Fi: look on this phone and on the network first
+            val ex = GroupManager.engine.findExisting(ssid)
+            if (ex != null) {
+                busy = false
+                if (ex.mine) toast = t("You already run a group on this Wi-Fi") else if (ex.local) toast = t("You are already in a group on this Wi-Fi. Only one group per Wi-Fi is allowed") else existing = ex
+                GroupBus.bump(); return@gthread
+            }
             val g = GroupManager.engine.createGroup(ssid)
             GroupService.apply(ctx)
             val inv = GroupManager.engine.newInvite(g.gid)
@@ -235,7 +243,7 @@ fun NameScreen(onDone: () -> Unit) {
             Spacer(Modifier.height(18.dp))
             Text(t("What's your name?"), style = MaterialTheme.typography.headlineMedium, color = Color.White)
             Spacer(Modifier.height(8.dp))
-            Text(t("If you join a shared network group, the admin sees this name next to your total usage on that Wi-Fi."), style = MaterialTheme.typography.bodyLarge, color = Color(0xFFB4BED8))
+            Text(t("If you join a shared network group, everyone in the group sees this name next to your total usage on that Wi-Fi."), style = MaterialTheme.typography.bodyLarge, color = Color(0xFFB4BED8))
             Spacer(Modifier.height(22.dp))
             OutlinedTextField(
                 value = name, onValueChange = { name = it.take(30) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -308,7 +316,7 @@ fun GroupTab(vm: MainVM) {
                 }
             }
             items(groups, key = { it.gid }) { g ->
-                if (g.role == "admin") AdminCard(g, ssidNow, tick) else MemberCard(g, ssidNow)
+                if (g.role == "admin") AdminCard(g, ssidNow, tick) else MemberCard(g, ssidNow, tick)
             }
         }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
@@ -367,6 +375,7 @@ private fun AdminCard(g: GGroup, ssidNow: String?, tick: Int) {
             Text(t("No members yet. Tap Invite and let them scan the QR."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         members.forEach { m -> Spacer(Modifier.height(12.dp)); MemberRow(g, m, tick) }
+        Spacer(Modifier.height(12.dp)); GroupTotal(g, members, tick)
         Spacer(Modifier.height(6.dp))
         var closing by remember { mutableStateOf(false) }
         var handing by remember { mutableStateOf(false) }
@@ -387,8 +396,44 @@ private fun AdminCard(g: GGroup, ssidNow: String?, tick: Int) {
     }
 }
 
+/** Sum of everyone's per-day totals, so the group's total can be shown to all. */
 @Composable
-private fun MemberRow(g: GGroup, m: GMember, tick: Int, isSelf: Boolean = false) {
+private fun GroupTotal(g: GGroup, members: List<GMember>, tick: Int) {
+    val days = remember(tick, members.size) {
+        val acc = java.util.TreeMap<String, Long>()
+        for (m in members) if (m.status != "revoked") for (d in GroupManager.store.days(g.gid, m.id)) acc[d.date] = (acc[d.date] ?: 0L) + d.bytes
+        for (d in GroupManager.env.days(g.ssid, 0L)) acc[d.date] = (acc[d.date] ?: 0L) + d.bytes
+        acc.map { GDay(it.key, it.value) }
+    }
+    val st = remember(days) { GStats.compute(days, LocalDate.now()) }
+    var open by remember { mutableStateOf(false) }
+    var range by remember { mutableStateOf<Pair<LocalDate, LocalDate>?>(null) }
+    var pick by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Accent.copy(alpha = 0.12f)).clickable { open = !open }.padding(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Groups, null, tint = Accent)
+            Spacer(Modifier.width(10.dp))
+            Text(t("Whole group"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            Text(Fmt.bytes(st.today), style = MaterialTheme.typography.titleMedium)
+        }
+        if (open) {
+            Spacer(Modifier.height(8.dp))
+            StatLine(t("Today"), Fmt.bytes(st.today)); StatLine(t("7 days"), Fmt.bytes(st.last7)); StatLine(t("This month"), Fmt.bytes(st.month)); StatLine(t("Total"), Fmt.bytes(st.total))
+            TextButton(onClick = { pick = true }) { Icon(Icons.Rounded.DateRange, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(t("Pick dates")) }
+            range?.let { r ->
+                val f = DateTimeFormatter.ofPattern("d MMM", Lang.locale())
+                StatLine(r.first.format(f) + " - " + r.second.format(f), Fmt.bytes(GStats.range(days, r.first, r.second)))
+            }
+            if (pick) RangeCalendarDialog(
+                minDate = LocalDate.parse(st.firstDay ?: LocalDate.now().toString()), maxDate = LocalDate.now(), initial = range,
+                onApply = { a, b -> range = a to b; pick = false }, onDismiss = { pick = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun MemberRow(g: GGroup, m: GMember, tick: Int, isSelf: Boolean = false, readOnly: Boolean = false) {
     val ctx = LocalContext.current
     var open by remember { mutableStateOf(false) }
     val days = remember(tick, open) { if (isSelf) GroupManager.env.days(g.ssid, 0L) else GroupManager.store.days(g.gid, m.id) }
@@ -398,7 +443,7 @@ private fun MemberRow(g: GGroup, m: GMember, tick: Int, isSelf: Boolean = false)
         m.status == "left" -> t("Left the group") to Color(0xFF9AA6C4)
         m.status == "revoked" -> t("Removed") to Color(0xFF9AA6C4)
         now - m.lastContact < GEngine.STALE_MS -> t("Active") to WifiColor
-        m.probe == "refused" -> t("App closed or removed") to Color(0xFFFF6B6B)
+        m.probe == "refused" && !readOnly -> t("App closed or removed") to Color(0xFFFF6B6B)
         else -> t("Not on this network") to MobileColor
     }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.background.copy(alpha = 0.5f)).clickable { open = !open }.padding(12.dp)) {
@@ -409,14 +454,14 @@ private fun MemberRow(g: GGroup, m: GMember, tick: Int, isSelf: Boolean = false)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(m.name, style = MaterialTheme.typography.titleMedium)
-                Text(if (isSelf) t("You (admin)") else t("Last update") + ": " + GroupUi.ago(m.lastReportTs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (isSelf) (if (readOnly) t("You") else t("You (admin)")) else if (m.id == g.adminId) t("Admin") + "  -  " + t("Last update") + ": " + GroupUi.ago(m.lastReportTs) else t("Last update") + ": " + GroupUi.ago(m.lastReportTs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(Fmt.bytes(stats.today), style = MaterialTheme.typography.titleMedium)
                 StatusPill(label, color)
             }
         }
-        if (m.pendingSync && m.status == "active") {
+        if (m.pendingSync && m.status == "active" && !readOnly) {
             Spacer(Modifier.height(6.dp))
             Text(String.format(Lang.locale(), t("Waiting for %s to come online to sync"), m.name), style = MaterialTheme.typography.bodySmall, color = MobileColor)
         }
@@ -442,8 +487,8 @@ private fun MemberRow(g: GGroup, m: GMember, tick: Int, isSelf: Boolean = false)
             if (m.status != "active") StatLine(if (m.status == "left") t("Left") else t("Removed"), GroupUi.dateOf(m.leftTs))
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (m.status == "active" && !isSelf) OutlinedButton(onClick = { GroupUi.syncNow(ctx, g.gid, m.id) }, shape = RoundedCornerShape(12.dp)) { Text(t("Sync now")) }
-                if (m.status == "active" && !isSelf) TextButton(onClick = { GroupUi.confirmRemove = g.gid to m.id }) { Text(t("Remove"), color = Color(0xFFFF6B6B)) }
+                if (m.status == "active" && !isSelf && !readOnly) OutlinedButton(onClick = { GroupUi.syncNow(ctx, g.gid, m.id) }, shape = RoundedCornerShape(12.dp)) { Text(t("Sync now")) }
+                if (m.status == "active" && !isSelf && !readOnly) TextButton(onClick = { GroupUi.confirmRemove = g.gid to m.id }) { Text(t("Remove"), color = Color(0xFFFF6B6B)) }
             }
         }
     }
@@ -458,8 +503,9 @@ private fun StatLine(k: String, v: String) {
 }
 
 @Composable
-private fun MemberCard(g: GGroup, ssidNow: String?) {
+private fun MemberCard(g: GGroup, ssidNow: String?, tick: Int) {
     val ctx = LocalContext.current
+    val board = remember(tick) { GroupManager.store.members(g.gid) }
     val onNet = ssidNow == g.ssid
     Card {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -473,6 +519,17 @@ private fun MemberCard(g: GGroup, ssidNow: String?) {
         }
         Spacer(Modifier.height(10.dp))
         StatLine(t("Last sync"), GroupUi.ago(g.lastSyncTs))
+        run {
+            val me = GroupManager.env.self()
+            val selfM = GMember(g.gid, me.id, me.name, me.installTs, g.joinedTs, "active", System.currentTimeMillis(), System.currentTimeMillis(), "", 0, "")
+            Spacer(Modifier.height(10.dp)); MemberRow(g, selfM, tick, isSelf = true, readOnly = true)
+            board.forEach { m ->
+                Spacer(Modifier.height(10.dp))
+                MemberRow(g, m, tick, readOnly = true)
+            }
+            Spacer(Modifier.height(10.dp)); GroupTotal(g, board, tick)
+            if (board.isEmpty()) Text(t("The other members appear after your next sync."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         val rk = GX.o(g).optInt("rank", 0)
         if (rk in 1..GEngine.MAX_SUCC) {
             Text(String.format(Lang.locale(), t("You are backup admin #%d. If the admin removes the app or leaves, you take over automatically. You hold a hidden, encrypted copy of the group data that you cannot see."), rk), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -491,7 +548,7 @@ private fun MemberCard(g: GGroup, ssidNow: String?) {
             Text(msg, style = MaterialTheme.typography.bodySmall, color = MobileColor)
         }
         Spacer(Modifier.height(8.dp))
-        Text(t("The admin sees only your total usage on this Wi-Fi, never your apps or other networks."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(t("Everyone in the group sees only your total usage on this Wi-Fi, never your apps or other networks."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { GroupUi.syncNow(ctx, g.gid, null) }, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) { Text(t("Sync now")) }
@@ -534,6 +591,15 @@ fun GroupDialogs() {
             dismissButton = { TextButton(onClick = { GroupUi.invite = null }) { Text(t("Close")) } },
         )
     }
+    GroupUi.existing?.let { ex ->
+        AlertDialog(
+            onDismissRequest = { GroupUi.existing = null },
+            title = { Text(t("A group already exists here")) },
+            text = { Text(String.format(Lang.locale(), t("There is already a group on this Wi-Fi, run by %s. Only one group per Wi-Fi is allowed. Ask them to show you their invite QR, then tap Join."), ex.adminName)) },
+            confirmButton = { TextButton(onClick = { GroupUi.existing = null; GroupUi.scanning = true }) { Text(t("Join")) } },
+            dismissButton = { TextButton(onClick = { GroupUi.existing = null }) { Text(t("Cancel")) } },
+        )
+    }
     if (GroupUi.scanning) ScannerScreen(
         onCode = { raw ->
             val inv = GInvite.decode(raw)
@@ -561,7 +627,7 @@ fun GroupDialogs() {
             icon = { Icon(Icons.Rounded.Groups, null, tint = Accent) },
             title = { Text(String.format(Lang.locale(), t("Join %s's group?"), inv.adminName)) },
             text = {
-                Text(String.format(Lang.locale(), t("Network: %s. %s will see your name, when you installed the app, and your total data usage on this Wi-Fi only. Never your apps, never other networks, never mobile data. You can leave any time."), inv.ssid, inv.adminName) + "\n\n" + t("Your daily totals on this Wi-Fi from before you joined are shared too. If the admin removes the app or leaves, one of the first three people who joined takes over as admin and sees the same totals."))
+                Text(String.format(Lang.locale(), t("Network: %s. %s and everyone in the group will see your name, when you installed the app, and your total data usage on this Wi-Fi only. Never your apps, never other networks, never mobile data. You can leave any time."), inv.ssid, inv.adminName) + "\n\n" + t("Your daily totals on this Wi-Fi from before you joined are shared too. If the admin removes the app or leaves, one of the first three people who joined takes over as admin and sees the same totals."))
             },
             confirmButton = { TextButton(onClick = { GroupUi.join(ctx, inv) }) { Text(t("Join")) } },
             dismissButton = { TextButton(onClick = { GroupUi.confirm = null }) { Text(t("Cancel")) } },

@@ -101,6 +101,8 @@ data class GMember(
 )
 
 data class GDay(val date: String, val bytes: Long)
+/** A group that already lives on a Wi-Fi: who runs it, and whether it is on this phone. */
+data class GExisting(val gid: String, val adminName: String, val local: Boolean, val mine: Boolean)
 data class GPendingInvite(val gid: String, val tid: String, val token: String, val exp: Long, val used: Boolean)
 
 interface GStore {
@@ -115,6 +117,8 @@ interface GStore {
     fun upsertDays(gid: String, memberId: String, days: List<GDay>)
     fun putInvite(i: GPendingInvite)
     fun invite(gid: String, tid: String): GPendingInvite?
+    /** Drop the stored roster and days of a group (used by members before storing a fresh board). */
+    fun clearRoster(gid: String)
 }
 
 class GMemStore : GStore {
@@ -127,6 +131,9 @@ class GMemStore : GStore {
     @Synchronized override fun putGroup(x: GGroup) { g[x.gid] = x }
     @Synchronized override fun deleteGroup(gid: String) {
         g.remove(gid); m.keys.removeAll { it.startsWith("$gid|") }; d.keys.removeAll { it.startsWith("$gid|") }; inv.keys.removeAll { it.startsWith("$gid|") }
+    }
+    @Synchronized override fun clearRoster(gid: String) {
+        m.keys.removeAll { it.startsWith("$gid|") }; d.keys.removeAll { it.startsWith("$gid|") }
     }
     @Synchronized override fun members(gid: String) = m.values.filter { it.gid == gid }
     @Synchronized override fun member(gid: String, id: String) = m["$gid|$id"]
@@ -153,6 +160,8 @@ interface GEnv {
     /** Try to find the admin again after its address changed; returns host or null. */
     fun findHost(g: GGroup): String?
     fun event(e: GEvent)
+    /** Look for a group hosted by someone else on this Wi-Fi (admin or member phone answers). Default: none. */
+    fun discover(ssid: String): JSONObject? = null
     /** Encrypt bytes for storage on this phone only (hidden successor copy). Default: identity, for tests. */
     fun vaultSeal(b: ByteArray): ByteArray = b
     fun vaultOpen(b: ByteArray): ByteArray? = b
@@ -168,7 +177,7 @@ sealed class GEvent {
     data class Superseded(val gid: String, val adminName: String) : GEvent()
 }
 
-enum class GRes { OK, NOT_ON_NETWORK, TIMEOUT, REFUSED, AUTH, EXPIRED, BAD_INVITE, NO_GROUP, REVOKED, PROTOCOL, NO_ADDRESS, TOOK_OVER, SUPERSEDED }
+enum class GRes { GROUP_EXISTS, OK, NOT_ON_NETWORK, TIMEOUT, REFUSED, AUTH, EXPIRED, BAD_INVITE, NO_GROUP, REVOKED, PROTOCOL, NO_ADDRESS, TOOK_OVER, SUPERSEDED }
 
 class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
     companion object {
@@ -246,6 +255,7 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
             val req = JSONObject(String(raw, Charsets.UTF_8))
             when (req.optString("t")) {
                 "hello" -> hello(req)
+                "who" -> who(req)
                 "join" -> join(req, remoteHost)
                 "m" -> message(req, remoteHost)
                 else -> JSONObject().put("ok", false).put("err", "bad")
@@ -257,6 +267,23 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
     private fun hello(req: JSONObject): JSONObject {
         val g = store.group(req.optString("gid"))
         return if (g != null && (g.role == "admin" || g.role == "member")) JSONObject().put("ok", true).put("role", g.role).put("ep", GX.epoch(g)) else JSONObject().put("ok", false).put("err", "nogroup")
+    }
+
+    /** Anyone on the Wi-Fi may ask whether a group lives here. Only the admin's name is revealed. */
+    private fun who(req: JSONObject): JSONObject {
+        val ssid = req.optString("ssid")
+        val g = localGroupFor(ssid) ?: return JSONObject().put("ok", false).put("err", "nogroup")
+        if (env.ssid() != ssid) return JSONObject().put("ok", false).put("err", "nogroup")
+        return JSONObject().put("ok", true).put("gid", g.gid).put("aname", if (g.role == "admin") env.self().name else g.adminName)
+    }
+
+    fun localGroupFor(ssid: String): GGroup? = store.groups().firstOrNull { it.ssid == ssid && (it.role == "admin" || it.role == "member") }
+
+    /** One group per Wi-Fi: is there already one, on this phone or on another phone on the network? */
+    fun findExisting(ssid: String): GExisting? {
+        localGroupFor(ssid)?.let { return GExisting(it.gid, if (it.role == "admin") env.self().name else it.adminName, true, it.role == "admin") }
+        val r = try { env.discover(ssid) } catch (e: Throwable) { null } ?: return null
+        return GExisting(r.optString("gid"), r.optString("aname"), false, false)
     }
 
     private fun join(req: JSONObject, remote: String): JSONObject {
@@ -494,7 +521,11 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
                 store.putMember(m)
                 env.event(GEvent.Reported(g.gid, m))
                 if (b.optBoolean("notify")) env.event(GEvent.SyncAsked(g.gid, m.name, false))
-                return JSONObject().put("ok", true).put("adminTs", env.now()).put("sn", snapFor(g, m.id)).put("aid", g.adminId).put("aname", g.adminName)
+                return JSONObject().put("ok", true).put("adminTs", env.now()).put("sn", snapFor(g, m.id)).put("aid", g.adminId).put("aname", g.adminName).put("bv", boardVersion(g))
+            }
+            "board" -> {
+                if (m.status != "active") return JSONObject().put("ok", false).put("err", "gone")
+                return JSONObject().put("ok", true).put("bv", boardVersion(g)).put("v", GCx.b64(gzip(boardPayload(g).toString().toByteArray(Charsets.UTF_8))))
             }
             "leave" -> {
                 m = m.copy(status = "left", leftTs = env.now(), lastContact = env.now())
@@ -556,6 +587,7 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
     /* ---------------- admin actions ---------------- */
 
     fun createGroup(ssid: String): GGroup {
+        localGroupFor(ssid)?.let { if (it.role == "admin") return it }
         val me = env.self()
         val g = GGroup(GCx.newId(), "admin", ssid, me.id, me.name, "", 0, "", env.now(), env.now())
         store.putGroup(g)
@@ -638,6 +670,49 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
             .put("members", arr)
     }
 
+    /** What every member may see: names and per-day totals of everyone on the network, including the admin. No keys, no addresses, no app data. */
+    private fun boardPayload(g: GGroup): JSONObject {
+        val me = env.self()
+        val arr = JSONArray()
+        for (m in store.members(g.gid)) {
+            if (m.status == "revoked") continue
+            val days = JSONArray(); for (d in store.days(g.gid, m.id)) days.put(JSONArray().put(d.date).put(d.bytes))
+            arr.put(JSONObject().put("id", m.id).put("name", m.name).put("install", m.installTs).put("joined", m.joinedTs).put("status", m.status)
+                .put("left", m.leftTs).put("lr", m.lastReportTs).put("days", days))
+        }
+        val own = JSONArray(); for (d in env.days(g.ssid, 0L)) own.put(JSONArray().put(d.date).put(d.bytes))
+        return JSONObject().put("adm", JSONObject().put("id", me.id).put("name", me.name).put("install", me.installTs).put("days", own).put("lr", env.now()))
+            .put("members", arr)
+    }
+
+    private fun boardVersion(g: GGroup): String {
+        val sb = StringBuilder()
+        for (m in store.members(g.gid)) sb.append(m.id).append(m.status).append(m.lastReportTs).append(m.name).append(';')
+        sb.append(env.days(g.ssid, 0L).sumOf { it.bytes }).append(env.self().name)
+        return GCx.b64(MessageDigest.getInstance("SHA-256").digest(sb.toString().toByteArray(Charsets.UTF_8))).take(16)
+    }
+
+    /** Member side: fetch the board from the admin and keep it for the Group screen. */
+    private fun fetchBoard(g: GGroup, host: String, key: ByteArray): Boolean {
+        val me = env.self()
+        return try {
+            val resp = call(host, g.adminPort, sealed(key, g.gid, me.id, JSONObject().put("type", "board").put("ep", GX.epoch(g))))
+            val b = opened(key, g.gid, me.id, resp) ?: return false
+            if (!b.optBoolean("ok")) return false
+            val bo = JSONObject(String(gunzip(GCx.unb64(b.optString("v"))), Charsets.UTF_8))
+            store.clearRoster(g.gid)
+            fun put(a: JSONObject, st: String) {
+                val id = a.optString("id"); if (id.isEmpty() || id == me.id) return
+                store.putMember(GMember(g.gid, id, a.optString("name").take(40), a.optLong("install"), a.optLong("joined"), st, a.optLong("lr"), a.optLong("lr"), "", 0, ""))
+                val d = daysOf(a.optJSONArray("days")); if (d.isNotEmpty()) store.upsertDays(g.gid, id, d)
+            }
+            bo.optJSONObject("adm")?.let { put(it, "active") }
+            val arr = bo.optJSONArray("members") ?: JSONArray()
+            for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { put(it, it.optString("status", "active")) }
+            true
+        } catch (e: Throwable) { false }
+    }
+
     /** Admin copies the whole group (every member's days, the admin's own days, roster) to the backup admins. They store it encrypted and hidden. Returns how many accepted. */
     fun pushVaults(gid: String, force: Boolean = false): Int {
         val g = store.group(gid) ?: return 0
@@ -702,6 +777,7 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         if (env.now() > inv.exp) return GRes.EXPIRED
         if (env.ssid() != inv.ssid) return GRes.NOT_ON_NETWORK
         if (store.group(inv.gid)?.role == "admin") return GRes.BAD_INVITE
+        if (store.groups().any { it.ssid == inv.ssid && it.gid != inv.gid && (it.role == "admin" || it.role == "member") }) return GRes.GROUP_EXISTS
         if (inv.adminId == me.id) return GRes.BAD_INVITE
         val tk = try { GCx.unb64(inv.token) } catch (e: Throwable) { return GRes.BAD_INVITE }
         val ts = env.now(); val n = GCx.b64(GCx.rand(12))
@@ -764,6 +840,8 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         if (b.optBoolean("superseded")) { store.putGroup(g.copy(lastError = "protocol", pendingReport = true)); return GRes.PROTOCOL }
         if (!b.optBoolean("ok")) { store.putGroup(g.copy(lastError = "protocol", pendingReport = true)); return GRes.PROTOCOL }
         g = applySn(g, b)
+        val bv = b.optString("bv")
+        if (bv.isNotEmpty() && bv != GX.o(g).optString("bv") && fetchBoard(g, g.adminHost, key)) g = GX.edit(g) { it.put("bv", bv) }
         val aid = b.optString("aid")
         if (aid.isNotEmpty() && aid != g.adminId) {
             g = g.copy(adminId = aid, adminName = b.optString("aname", g.adminName).ifEmpty { g.adminName })
@@ -896,4 +974,36 @@ object GScan {
         } finally { pool.shutdownNow() }
         return found.get()
     }
+}
+
+/** Finds out whether someone on this /24 already hosts a group for a Wi-Fi name. */
+fun GScan.findGroup(prefix: String, port: Int, ssid: String, timeoutMs: Int = 400, skip: String? = null): JSONObject? {
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(48)
+    val found = java.util.concurrent.atomic.AtomicReference<JSONObject?>(null)
+    try {
+        val tasks = (1..254).map { i ->
+            val host = "$prefix$i"
+            java.util.concurrent.Callable {
+                if (found.get() == null && host != skip) {
+                    try {
+                        Socket().use { s ->
+                            s.connect(InetSocketAddress(host, port), timeoutMs)
+                            s.soTimeout = timeoutMs * 2
+                            val o = DataOutputStream(s.getOutputStream()); val i2 = DataInputStream(s.getInputStream())
+                            val b = JSONObject().put("t", "who").put("ssid", ssid).toString().toByteArray()
+                            o.writeInt(b.size); o.write(b); o.flush()
+                            val n = i2.readInt()
+                            if (n in 1..4096) {
+                                val r = ByteArray(n); i2.readFully(r)
+                                val jr = JSONObject(String(r)); if (jr.optBoolean("ok") && jr.optString("gid").isNotEmpty()) found.compareAndSet(null, jr)
+                            }
+                        }
+                    } catch (e: Throwable) {}
+                }
+                null
+            }
+        }
+        pool.invokeAll(tasks, 20, java.util.concurrent.TimeUnit.SECONDS)
+    } finally { pool.shutdownNow() }
+    return found.get()
 }

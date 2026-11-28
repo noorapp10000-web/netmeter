@@ -17,6 +17,7 @@ class TEnv(val self: GSelf, var clockOffset: Long = 0L, val shared: AtomicLong) 
     var daysByNet = HashMap<String, List<GDay>>()
     val askedSsids = ArrayList<String>()
     var found: String? = null
+    var disc: JSONObject? = null
     val events = java.util.Collections.synchronizedList(ArrayList<GEvent>())
     override fun now() = shared.get() + clockOffset
     override fun self() = self
@@ -28,6 +29,7 @@ class TEnv(val self: GSelf, var clockOffset: Long = 0L, val shared: AtomicLong) 
     override fun vaultSeal(b: ByteArray): ByteArray { val (iv, ct) = GCx.seal(vk, "v", b); return (iv + "." + ct).toByteArray() }
     override fun vaultOpen(b: ByteArray): ByteArray? { val p = String(b).split("."); return GCx.open(vk, "v", p[0], p[1]) }
     override fun findHost(g: GGroup) = found
+    override fun discover(ssid: String): JSONObject? = disc
     override fun event(e: GEvent) { events.add(e) }
 }
 
@@ -303,15 +305,62 @@ class GroupTest {
         assertEquals("clock", m.store.group(g.gid)!!.lastError)
     }
 
-    @Test fun twoGroupsTwoAdminsAndManyMembers() {
+    @Test fun twoGroupsOnDifferentWifiAreIndependent() {
         val a1 = peer("A1"); val a2 = peer("A2"); val m = peer("Ahmed")
-        val g1 = pairUp(a1, m); val g2 = pairUp(a2, m)
-        m.env.daysByNet["HomeNet"] = listOf(GDay("2026-11-28", 42))
-        assertEquals(GRes.OK, m.eng.memberReport(g1, false)); assertEquals(GRes.OK, m.eng.memberReport(g2, false))
-        assertEquals(42L, a1.store.days(g1, m.env.self.id).single().bytes)
-        assertEquals(42L, a2.store.days(g2, m.env.self.id).single().bytes)
-        // keys differ per group: group 1's key cannot open group 2
-        assertNotEquals(m.store.group(g1)!!.keyB64, m.store.group(g2)!!.keyB64)
+        val g1 = a1.eng.createGroup("HomeNet"); val g2 = a2.eng.createGroup("OfficeNet")
+        assertEquals(GRes.OK, m.eng.join(a1.eng.newInvite(g1.gid)!!))
+        m.env.ssidNow = "OfficeNet"
+        assertEquals(GRes.OK, m.eng.join(a2.eng.newInvite(g2.gid)!!))
+        m.env.ssidNow = "HomeNet"; m.env.daysByNet["HomeNet"] = listOf(GDay("2026-11-28", 42))
+        assertEquals(GRes.OK, m.eng.memberReport(g1.gid, false))
+        assertEquals(42L, a1.store.days(g1.gid, m.env.self.id).single().bytes)
+        assertNotEquals(m.store.group(g1.gid)!!.keyB64, m.store.group(g2.gid)!!.keyB64)
+    }
+
+    @Test fun oneGroupPerWifiJoinGuard() {
+        val a1 = peer("A1"); val a2 = peer("A2"); val m = peer("Ahmed")
+        val g1 = a1.eng.createGroup("HomeNet"); val g2 = a2.eng.createGroup("HomeNet")
+        assertEquals(GRes.OK, m.eng.join(a1.eng.newInvite(g1.gid)!!))
+        assertEquals(GRes.GROUP_EXISTS, m.eng.join(a2.eng.newInvite(g2.gid)!!))
+        // an admin cannot join another group on the same Wi-Fi either
+        assertEquals(GRes.GROUP_EXISTS, a2.eng.join(a1.eng.newInvite(g1.gid)!!))
+        // creating again on this phone returns the same group
+        assertEquals(g1.gid, a1.eng.createGroup("HomeNet").gid)
+    }
+
+    @Test fun findExistingLocalAndOnNetwork() {
+        val a = peer("Seif"); val x = peer("Ahmed")
+        assertNull(x.eng.findExisting("HomeNet"))
+        val g = a.eng.createGroup("HomeNet")
+        val mine = a.eng.findExisting("HomeNet")!!
+        assertTrue(mine.mine); assertEquals(g.gid, mine.gid)
+        x.env.disc = GScan.findGroup("127.0.0.", a.eng.port, "HomeNet")
+        val r = x.eng.findExisting("HomeNet")!!
+        assertEquals("Seif", r.adminName); assertEquals(g.gid, r.gid); assertFalse(r.local)
+        assertNull(GScan.findGroup("127.0.0.", a.eng.port, "OtherNet"))
+    }
+
+    @Test fun boardShowsEveryoneToEveryone() {
+        val a = peer("Admin"); val m1 = peer("Ahmed"); val m2 = peer("Sara")
+        val g = a.eng.createGroup("HomeNet")
+        assertEquals(GRes.OK, m1.eng.join(a.eng.newInvite(g.gid)!!))
+        assertEquals(GRes.OK, m2.eng.join(a.eng.newInvite(g.gid)!!))
+        a.env.daysByNet["HomeNet"] = listOf(GDay("2026-11-28", 7))
+        m1.env.daysByNet["HomeNet"] = listOf(GDay("2026-11-27", 100), GDay("2026-11-28", 11))
+        m2.env.daysByNet["HomeNet"] = listOf(GDay("2026-11-28", 5))
+        assertEquals(GRes.OK, m1.eng.memberReport(g.gid, false))
+        assertEquals(GRes.OK, m2.eng.memberReport(g.gid, false))
+        // m1 reports again so its board includes m2's data
+        clock.addAndGet(100_000)
+        assertEquals(GRes.OK, m1.eng.memberReport(g.gid, false))
+        val seen = m1.store.members(g.gid)
+        assertEquals(setOf("Admin", "Sara"), seen.map { it.name }.toSet())
+        val sara = seen.first { it.name == "Sara" }
+        assertEquals(5L, m1.store.days(g.gid, sara.id).sumOf { it.bytes })
+        val adm = seen.first { it.name == "Admin" }
+        assertEquals(7L, m1.store.days(g.gid, adm.id).sumOf { it.bytes })
+        // the member never stores a row for itself
+        assertTrue(seen.none { it.id == m1.env.self.id })
     }
 
     @Test fun concurrentMembers() {

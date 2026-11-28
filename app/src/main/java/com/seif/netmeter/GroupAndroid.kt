@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationCompat
+import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
 
@@ -59,6 +60,10 @@ class GroupSql private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicat
     @Synchronized override fun deleteGroup(gid: String) {
         val d = writableDatabase
         d.delete("grp", "gid=?", arrayOf(gid)); d.delete("mem", "gid=?", arrayOf(gid)); d.delete("day", "gid=?", arrayOf(gid)); d.delete("inv", "gid=?", arrayOf(gid))
+    }
+    @Synchronized override fun clearRoster(gid: String) {
+        val d = writableDatabase
+        d.delete("mem", "gid=?", arrayOf(gid)); d.delete("day", "gid=?", arrayOf(gid))
     }
     @Synchronized override fun members(gid: String): List<GMember> = readableDatabase.rawQuery("SELECT $mCols FROM mem WHERE gid=? ORDER BY joinedTs", arrayOf(gid)).use { c -> val l = ArrayList<GMember>(); while (c.moveToNext()) l.add(mOf(c)); l }
     @Synchronized override fun member(gid: String, id: String): GMember? = readableDatabase.rawQuery("SELECT $mCols FROM mem WHERE gid=? AND id=?", arrayOf(gid, id)).use { c -> if (c.moveToFirst()) mOf(c) else null }
@@ -128,6 +133,10 @@ class AndroidGEnv(private val ctx: Context) : GEnv {
         }
         return m.map { GDay(it.key, it.value) }
     }
+    override fun discover(ssid: String): JSONObject? {
+        val me = localHost() ?: return null
+        return GScan.findGroup(me.substringBeforeLast('.') + ".", GroupManager.PORT, ssid, 350, me)
+    }
     override fun findHost(g: GGroup): String? {
         val me = localHost() ?: return null
         val prefix = me.substringBeforeLast('.') + "."
@@ -162,13 +171,17 @@ class AndroidGEnv(private val ctx: Context) : GEnv {
         val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding"); c.init(javax.crypto.Cipher.ENCRYPT_MODE, softKey(), javax.crypto.spec.GCMParameterSpec(128, iv))
         return byteArrayOf(2) + iv + c.doFinal(b)
     }
-    override fun vaultOpen(b: ByteArray): ByteArray? = try {
-        val iv = b.copyOfRange(1, 13); val ct = b.copyOfRange(13, b.size)
-        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-        if (b[0].toInt() == 1) c.init(javax.crypto.Cipher.DECRYPT_MODE, vaultKey() ?: return null, javax.crypto.spec.GCMParameterSpec(128, iv))
-        else c.init(javax.crypto.Cipher.DECRYPT_MODE, softKey(), javax.crypto.spec.GCMParameterSpec(128, iv))
-        c.doFinal(ct)
-    } catch (e: Throwable) { null }
+    override fun vaultOpen(b: ByteArray): ByteArray? {
+        return try {
+            val iv = b.copyOfRange(1, 13); val ct = b.copyOfRange(13, b.size)
+            val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            if (b[0].toInt() == 1) {
+                val k = vaultKey() ?: return null
+                c.init(javax.crypto.Cipher.DECRYPT_MODE, k, javax.crypto.spec.GCMParameterSpec(128, iv))
+            } else c.init(javax.crypto.Cipher.DECRYPT_MODE, softKey(), javax.crypto.spec.GCMParameterSpec(128, iv))
+            c.doFinal(ct)
+        } catch (e: Throwable) { null }
+    }
 }
 
 /* ------------------------- notifications ------------------------- */
