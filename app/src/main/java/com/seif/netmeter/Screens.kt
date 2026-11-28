@@ -81,7 +81,7 @@ fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askNotif: () -> Unit, 
             } else {
                 when (tab) {
                     0 -> Overview(vm, askLocation, goNetworks = { vm.tab = 1 }, goApps = { vm.tab = 2 })
-                    1 -> NetworksTab(vm, open = { k -> vm.chooseNet(k); vm.tab = 2 })
+                    1 -> NetworksTab(vm, askLocation, open = { k -> vm.chooseNet(k); vm.tab = 2 })
                     2 -> AppsTab(vm)
                     3 -> GroupTab(vm)
                     else -> SettingsTab(vm)
@@ -460,18 +460,24 @@ fun AppItem(a: AppRow, total: Long, limitMb: Int = 0, onClick: () -> Unit = {}) 
 
 @Composable
 fun LocationBanner(vm: MainVM, ask: () -> Unit) {
-    if (vm.location && vm.bgLocation) return
-    Card(onClick = ask) {
+    if (vm.location && vm.bgLocation && vm.locOn) return
+    val ctx = LocalContext.current
+    val needSwitch = vm.location && !vm.locOn
+    Card(onClick = {
+        if (needSwitch) { try { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } catch (e: Throwable) { openAppSettings(ctx) } }
+        else ask()
+    }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.LocationOn, null, tint = Accent)
             Spacer(Modifier.width(12.dp))
             Column {
                 Text(
-                    if (!vm.location) t("Show Wi-Fi names") else t("Keep Wi-Fi names in background"),
+                    if (!vm.location) t("Show Wi-Fi names") else if (needSwitch) t("Turn on Location") else t("Keep Wi-Fi names in background"),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
                     if (!vm.location) t("Android only gives an app the Wi-Fi name with Location permission. Your location is never read or stored.")
+                    else if (needSwitch) t("Android hides Wi-Fi names while the phone's Location switch is off. Turn it on, then come back. Your location is never read or stored.")
                     else t("Choose Allow all the time, so names are recorded even when the app is closed."),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -538,7 +544,7 @@ fun EmptyNote() {
 }
 
 @Composable
-fun NetworksTab(vm: MainVM, open: (String) -> Unit) {
+fun NetworksTab(vm: MainVM, askLocation: () -> Unit, open: (String) -> Unit) {
     val d = vm.data
     val tot = d.nets.sumOf { it.total }
     LazyColumn(
@@ -547,6 +553,7 @@ fun NetworksTab(vm: MainVM, open: (String) -> Unit) {
         contentPadding = PaddingValues(bottom = 24.dp),
     ) {
         item { Header(t("Networks"), t("Tap a network to see its apps")) }
+        item { LocationBanner(vm, askLocation) }
         item { PeriodBar(vm) }
         if (d.nets.isEmpty()) item { EmptyNote() }
         if (d.nets.isNotEmpty()) item { CompareCard(d.nets, tot) }

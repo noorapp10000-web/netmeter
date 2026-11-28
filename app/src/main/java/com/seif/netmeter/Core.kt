@@ -67,6 +67,12 @@ object Perm {
     fun hasBattery(ctx: Context): Boolean = try { (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(ctx.packageName) } catch (e: Throwable) { true }
     fun hasLocation(ctx: Context) =
         ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    /** Android also needs the phone's Location switch ON before it reveals Wi-Fi names. */
+    fun locationOn(ctx: Context): Boolean = try {
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+        if (android.os.Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled
+        else lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+    } catch (e: Throwable) { true }
     fun hasBgLocation(ctx: Context) =
         ctx.checkSelfPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
 }
@@ -98,19 +104,46 @@ object Collector {
     @Suppress("DEPRECATION")
     fun currentWifi(ctx: Context, p: android.content.SharedPreferences): String? {
         val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        val info = try { wm.connectionInfo } catch (e: Throwable) { null } ?: return null
-        if (info.networkId == -1) return null
-        val raw = info.ssid ?: ""
-        val known = raw.isNotEmpty() && raw != "<unknown ssid>" && raw != "0x"
-        if (known) {
+        var info = try { wm.connectionInfo } catch (e: Throwable) { null } ?: return null
+        var raw = info.ssid ?: ""
+        fun isKnown(s: String) = s.isNotEmpty() && s != "<unknown ssid>" && s != "0x" && s != "unknown ssid"
+        if (!isKnown(raw) && android.os.Build.VERSION.SDK_INT >= 29) {
+            // second source: the active network's own Wi-Fi info
+            try {
+                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                for (n in cm.allNetworks) {
+                    val caps = cm.getNetworkCapabilities(n) ?: continue
+                    if (!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) continue
+                    val ti = caps.transportInfo as? android.net.wifi.WifiInfo ?: continue
+                    if (isKnown(ti.ssid ?: "")) { raw = ti.ssid!!; info = ti; break }
+                }
+            } catch (e: Throwable) {}
+        }
+        if (info.networkId == -1 && !isKnown(raw)) {
+            // some phones report -1 even while connected: only treat as disconnected when Wi-Fi really has no network
+            val connected = try {
+                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true }
+            } catch (e: Throwable) { false }
+            if (!connected) return null
+        }
+        val netId = info.networkId
+        if (isKnown(raw)) {
             val name = raw.removeSurrounding("\"")
-            p.edit().putInt("lastNetId", info.networkId).putString("lastSsidForId", "wifi:$name").apply()
+            p.edit().putInt("lastNetId", netId).putString("lastSsidForId", "wifi:$name").apply()
+            // the name was hidden earlier on this same connection: give that usage its real name now
+            val us = p.getLong("unkSince", 0L)
+            if (us > 0 && p.getInt("unkNetId", -2) == netId) {
+                try { Db.get(ctx).writableDatabase.execSQL("UPDATE usage SET net=? WHERE net=? AND ts>=?", arrayOf<Any>("wifi:$name", NET_WIFI_UNKNOWN, us)) } catch (e: Throwable) {}
+            }
+            p.edit().remove("unkSince").remove("unkNetId").apply()
             return "wifi:$name"
         }
-        // SSID hidden (no location permission in background): reuse the name if it's the same saved network
-        if (p.getInt("lastNetId", -2) == info.networkId) {
+        if (p.getInt("lastNetId", -2) == netId) {
             p.getString("lastSsidForId", null)?.let { return it }
         }
+        if (p.getInt("unkNetId", -2) != netId || p.getLong("unkSince", 0L) == 0L)
+            p.edit().putInt("unkNetId", netId).putLong("unkSince", System.currentTimeMillis() - 60_000L).apply()
         return NET_WIFI_UNKNOWN
     }
 
