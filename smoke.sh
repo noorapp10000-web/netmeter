@@ -76,6 +76,8 @@ try_tap "Add to home screen" || try_tap "Add automatically" || try_tap "Add"
 sleep 2
 adb shell input keyevent KEYCODE_HOME; sleep 3
 adb exec-out screencap -p > out/f_home_widget.png
+adb shell input swipe $((W*85/100)) $((H/2)) $((W*15/100)) $((H/2)); sleep 2; adb exec-out screencap -p > out/f_home_widget2.png
+adb shell input swipe $((W*85/100)) $((H/2)) $((W*15/100)) $((H/2)); sleep 2; adb exec-out screencap -p > out/f_home_widget3.png
 adb shell dumpsys appwidget > out/f_appwidget_full.txt 2>&1; grep -i -B2 -A6 netmeter out/f_appwidget_full.txt > out/f_widget_dump.txt
 adb shell am start -n $P/.MainActivity; sleep 3
 adb shell dumpsys notification --noredact | grep -B2 -A10 "id=41" > out/f_speed_notif_idle.txt
