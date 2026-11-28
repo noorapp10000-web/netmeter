@@ -65,6 +65,8 @@ object Perm {
     fun hasNotif(ctx: Context) = android.os.Build.VERSION.SDK_INT < 33 ||
         ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     fun hasBattery(ctx: Context): Boolean = try { (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(ctx.packageName) } catch (e: Throwable) { true }
+    /** True when Android reports unrestricted battery, or the user confirmed they did the phone-maker steps by hand (EMUI/MIUI/ColorOS expose no way to read that switch). */
+    fun batteryOk(ctx: Context): Boolean = hasBattery(ctx) || ctx.getSharedPreferences("nm", Context.MODE_PRIVATE).getBoolean("battery_manual_ok", false)
     fun hasLocation(ctx: Context) =
         ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
     /** Android also needs the phone's Location switch ON before it reveals Wi-Fi names. */

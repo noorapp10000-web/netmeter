@@ -632,14 +632,15 @@ object BgHealth {
     fun restricted(ctx: Context): Boolean = try { android.os.Build.VERSION.SDK_INT >= 28 && (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isBackgroundRestricted } catch (e: Throwable) { false }
     fun autostartSeen(ctx: Context) = p(ctx).getBoolean("autostart_seen", false)
     /** 5th onboarding step is done when Android does not restrict us, and (on phone brands with an auto-start list) the user visited that list. */
-    fun stepDone(ctx: Context) = !restricted(ctx) && (!isOem() || autostartSeen(ctx))
+    fun stepDone(ctx: Context) = !restricted(ctx) && (!isOem() || autostartSeen(ctx) || p(ctx).getBoolean("autostart_manual_ok", false))
+    fun confirmManual(ctx: Context) { p(ctx).edit().putBoolean("autostart_manual_ok", true).putBoolean("autostart_seen", true).putBoolean("battery_manual_ok", true).apply() }
 
     @Volatile var prevAlive = 0L
     fun noteStart(ctx: Context) { prevAlive = p(ctx).getLong("grp_alive", 0L); }
     /** null = fine, otherwise "battery", "restricted" or "killed". */
     fun problem(ctx: Context): String? {
         if (!GroupManager.hasGroups(ctx) && !SpeedService.enabled(ctx)) return null
-        if (!Perm.hasBattery(ctx)) return "battery"
+        if (!Perm.batteryOk(ctx)) return "battery"
         if (restricted(ctx)) return "restricted"
         val ack = p(ctx).getLong("bg_ack", 0L)
         val ref = maxOf(prevAlive, ack)

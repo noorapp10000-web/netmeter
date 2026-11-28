@@ -151,6 +151,13 @@ fun Onboarding(vm: MainVM, askUsage: () -> Unit, askFine: () -> Unit, askNotif: 
                         Button(onClick = st.act, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(52.dp)) {
                             Text(st.button, style = MaterialTheme.typography.titleMedium)
                         }
+                        if (i == 3 || i == 4) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(t("Some phones (Huawei, Honor, Xiaomi, Oppo, Vivo) keep this switch in their own settings and Android cannot tell us if it is on. If you already turned NetMeter on there, tap the button below."), style = MaterialTheme.typography.bodySmall, color = Color(0xFFB4BED8))
+                            androidx.compose.material3.OutlinedButton(onClick = { vm.confirmManual() }, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                                Text(t("I already did it, continue"))
+                            }
+                        }
                         run {
                             val c = LocalContext.current
                             Spacer(Modifier.height(10.dp))

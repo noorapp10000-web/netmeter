@@ -59,8 +59,10 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     var notif by mutableStateOf(Perm.hasNotif(app))
     var bgOk by mutableStateOf(BgHealth.stepDone(app))
     var bgProblem by mutableStateOf<String?>(null)
-    var battery by mutableStateOf(Perm.hasBattery(app))
+    var battery by mutableStateOf(Perm.batteryOk(app))
     val allGranted get() = usageAccess && location && notif && battery && bgOk
+
+    fun confirmManual() { BgHealth.confirmManual(getApplication<Application>()); refreshPerms() }
 
     fun refreshPerms() {
         val a = getApplication<Application>()
@@ -69,7 +71,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         bgLocation = Perm.hasBgLocation(a)
         locOn = Perm.locationOn(a)
         notif = Perm.hasNotif(a)
-        battery = Perm.hasBattery(a)
+        battery = Perm.batteryOk(a)
         bgOk = BgHealth.stepDone(a)
         bgProblem = try { BgHealth.problem(a) } catch (e: Throwable) { null }
     }
