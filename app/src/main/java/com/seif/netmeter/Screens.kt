@@ -17,6 +17,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -890,6 +892,53 @@ fun SpeedCard() {
                     Text(Fmt.bytes(up) + t("/s"), style = MaterialTheme.typography.titleMedium)
                     Text(t("Upload"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+        }
+    }
+}
+
+
+private val FLAGS = listOf("\uD83C\uDDEC\uD83C\uDDE7", "\uD83C\uDDEA\uD83C\uDDEC", "\uD83C\uDDEB\uD83C\uDDF7", "\uD83C\uDDE9\uD83C\uDDEA", "\uD83C\uDDEA\uD83C\uDDF8", "\uD83C\uDDF9\uD83C\uDDF7")
+private val CONTINUE = listOf("Continue", "متابعة", "Continuer", "Weiter", "Continuar", "Devam")
+
+@Composable
+fun LanguagePicker(onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    Box(Modifier.fillMaxSize().background(Color(0xFF0A0E1A))) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 22.dp, vertical = 24.dp)) {
+            Spacer(Modifier.height(12.dp))
+            Box(Modifier.size(64.dp).clip(CircleShape).background(Accent.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+                Icon(Icons.Rounded.Language, null, tint = Accent, modifier = Modifier.size(34.dp))
+            }
+            Spacer(Modifier.height(16.dp))
+            Text("Choose your language", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            Text("اختر لغتك", style = MaterialTheme.typography.titleMedium, color = Color(0xFFB4BED8))
+            Spacer(Modifier.height(6.dp))
+            Text("You can change it anytime in Settings.", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF8E9ABB))
+            Spacer(Modifier.height(18.dp))
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Lang.codes.forEachIndexed { i, code ->
+                    val sel = Lang.code == code
+                    val shape = RoundedCornerShape(20.dp)
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(shape)
+                            .then(if (sel) Modifier.border(2.dp, Accent, shape) else Modifier.border(1.dp, Color(0xFF2A3350), shape))
+                            .background(if (sel) Color(0xFF1B2342) else Color(0xFF121829))
+                            .clickable { Lang.set(ctx, code) }.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(FLAGS[i], fontSize = 30.sp)
+                        Spacer(Modifier.width(14.dp))
+                        Text(Lang.names[i], style = MaterialTheme.typography.titleMedium, color = Color.White, modifier = Modifier.weight(1f))
+                        if (sel) Box(Modifier.size(28.dp).clip(CircleShape).background(Accent), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Button(onClick = onDone, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().height(54.dp)) {
+                Text(CONTINUE[Lang.codes.indexOf(Lang.code).coerceAtLeast(0)], style = MaterialTheme.typography.titleMedium)
             }
         }
     }

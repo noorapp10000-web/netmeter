@@ -12,6 +12,16 @@ adb shell am start -n $P/.MainActivity
 sleep 2; adb exec-out screencap -p > out/a0_fresh_splash.png
 sleep 6; adb exec-out screencap -p > out/a1_fresh_after.png
 sleep 2; adb exec-out screencap -p > out/a2_fresh_after2.png
+tapt() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; XY=$(adb exec-out cat /sdcard/u.xml | python3 -c "
+import sys,re
+x=sys.stdin.read()
+m=re.search(r'text=\"$1\"[^>]*bounds=\"\[(\\d+),(\\d+)\]\[(\\d+),(\\d+)\]',x)
+print((int(m.group(1))+int(m.group(3)))//2,(int(m.group(2))+int(m.group(4)))//2) if m else print('')"); if [ -n "$XY" ]; then adb shell input tap $XY; sleep 2; return 0; fi; return 1; }
+adb exec-out screencap -p > out/a3_picker.png
+tapt "Français"; adb exec-out screencap -p > out/a4_picker_fr.png
+tapt "English"; adb exec-out screencap -p > out/a5_picker_en.png
+tapt "Continue"; sleep 2; adb exec-out screencap -p > out/a6_after_continue.png
+adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml | grep -c "Let's get you set up" > out/a_onb_after_picker.txt
 adb shell pidof $P > out/a_pid.txt
 adb logcat -d > out/a_logcat.txt
 grep -E "FATAL EXCEPTION|Process: $P" out/a_logcat.txt > out/a_crash.txt
@@ -160,6 +170,6 @@ adb shell dumpsys notification --noredact | grep -A12 "pkg=$P" > out/c_notif.txt
 adb exec-out screencap -p > out/c_shade.png
 adb shell cmd statusbar expand-notifications; sleep 2; adb exec-out screencap -p > out/c_shade2.png
 adb logcat -d | grep -i "netmeter" | grep -iE "alarm|exception|error" | tail -20 > out/c_log.txt
-if [ ! -s out/b_battery.txt ] || [ ! -s out/f_speed_notif.txt ] || [ ! -s out/f_widget_dump.txt ] || [ ! -s out/f_limit_notif.txt ] || [ ! -s out/share_card.png ] || [ -s out/crash.txt ] || [ -s out/settings_crash.txt ] || [ -s out/a_crash.txt ] || [ ! -s out/pid.txt ]; then echo FAIL > out/verdict.txt; exit 1; fi
+if [ ! -s out/b_battery.txt ] || [ "$(cat out/a_onb_after_picker.txt)" = "0" ] || [ ! -s out/f_speed_notif.txt ] || [ ! -s out/f_widget_dump.txt ] || [ ! -s out/f_limit_notif.txt ] || [ ! -s out/share_card.png ] || [ -s out/crash.txt ] || [ -s out/settings_crash.txt ] || [ -s out/a_crash.txt ] || [ ! -s out/pid.txt ]; then echo FAIL > out/verdict.txt; exit 1; fi
 echo PASS > out/verdict.txt
 exit 0

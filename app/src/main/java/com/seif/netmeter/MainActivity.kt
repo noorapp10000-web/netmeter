@@ -1,6 +1,7 @@
 package com.seif.netmeter
 
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -166,6 +167,11 @@ fun Root() {
             else bgLauncher.launch(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         },
     )
+    var langChosen by remember { mutableStateOf(ctx.getSharedPreferences("nm", Context.MODE_PRIVATE).getBoolean("lang_chosen", false)) }
+    if (!langChosen) LanguagePicker {
+        ctx.getSharedPreferences("nm", Context.MODE_PRIVATE).edit().putBoolean("lang_chosen", true).apply()
+        langChosen = true
+    }
     if (showSplash) Splash { showSplash = false }
     }
 }
