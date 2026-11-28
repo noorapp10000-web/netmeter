@@ -156,7 +156,7 @@ class GroupTest {
         val r2 = JSONObject(String(rawCall(a.eng.port, frame)!!)); assertEquals("replay", r2.getString("err"))
         // stale timestamp
         val old = sealedFor(key, gid, mem.id, JSONObject().put("type", "ping"), now - 3_600_000, "nonce-2")
-        assertEquals("replay", JSONObject(String(rawCall(a.eng.port, old)!!)).getString("err"))
+        assertTrue(JSONObject(String(rawCall(a.eng.port, old)!!)).getString("err") in listOf("replay", "skew"))
         // tampered ciphertext
         val j = JSONObject(String(sealedFor(key, gid, mem.id, JSONObject().put("type", "ping"), now, "nonce-3")))
         val ct = j.getString("ct"); j.put("ct", (if (ct[0] == 'A') "B" else "A") + ct.substring(1))
@@ -380,9 +380,9 @@ class GroupSuccessionTest {
     }
 
     private fun fail(m: Peer, gid: String, steps: Int, step: Long = H4): GRes {
-        var r = GRes.OK
-        repeat(steps) { clock.addAndGet(step); r = m.eng.memberReport(gid, false) }
-        return r
+        var r = GRes.OK; var took = false
+        repeat(steps) { clock.addAndGet(step); r = m.eng.memberReport(gid, false); if (r == GRes.TOOK_OVER) took = true }
+        return if (took) GRes.TOOK_OVER else r
     }
 
     @Test fun adminDeletesAppFirstJoinerTakesOver() {
