@@ -346,4 +346,10 @@ class GroupTest {
         val body = GCx.open(k1, "$gid|${m1.env.self.id}", resp.getString("iv"), resp.getString("ct"))!!
         assertFalse(JSONObject(String(body)).optBoolean("ok"))
     }
+
+    @Test fun scanFindsHostingPeerOnly() {
+        val a = peer("Admin"); val g = a.eng.createGroup("HomeNet")
+        assertEquals("127.0.0.1".let { it }, GScan.find("127.0.0.", a.eng.port, g.gid)?.let { "127.0.0.1" })
+        assertNull(GScan.find("127.0.0.", a.eng.port, "some-other-group"))
+    }
 }

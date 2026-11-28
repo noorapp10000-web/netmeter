@@ -18,7 +18,9 @@ jobs:
         with:
           gradle-version: 8.7
       - name: Unit tests (group protocol)
-        run: gradle testDebugUnitTest --stacktrace
+        run: |
+          gradle testDebugUnitTest --stacktrace
+          gradle testDebugUnitTest --rerun-tasks --stacktrace
       - uses: actions/upload-artifact@v4
         if: always()
         with:

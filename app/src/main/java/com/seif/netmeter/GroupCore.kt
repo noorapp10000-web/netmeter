@@ -502,19 +502,20 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
 class GServer(private val engine: GEngine) {
     @Volatile private var ss: ServerSocket? = null
     @Volatile private var running = false
+    @Volatile private var acceptor: Thread? = null
 
     fun start(preferred: Int): Int {
         stop()
-        val s = try { ServerSocket(preferred) } catch (e: Throwable) { ServerSocket(0) }
-        s.reuseAddress = true
+        val s = try { ServerSocket().also { it.reuseAddress = true; it.bind(InetSocketAddress(preferred)) } } catch (e: Throwable) { ServerSocket(0) }
         ss = s; running = true
         engine.port = s.localPort
-        Thread({
+        val th = Thread({
             while (running) {
                 val c = try { s.accept() } catch (e: Throwable) { break }
                 Thread({ serve(c) }, "nm-group-conn").also { it.isDaemon = true }.start()
             }
-        }, "nm-group-accept").also { it.isDaemon = true }.start()
+        }, "nm-group-accept")
+        th.isDaemon = true; th.start(); acceptor = th
         return s.localPort
     }
 
@@ -536,6 +537,8 @@ class GServer(private val engine: GEngine) {
         running = false
         try { ss?.close() } catch (e: Throwable) {}
         ss = null
+        try { acceptor?.join(1500) } catch (e: Throwable) {}
+        acceptor = null
     }
 }
 
@@ -561,5 +564,39 @@ data class GStats(val today: Long, val last7: Long, val month: Long, val total: 
             val fs = f.toString(); val ts = t.toString()
             return days.filter { it.date >= fs && it.date <= ts }.sumOf { it.bytes }
         }
+    }
+}
+
+/** Finds a peer again after its address changed: asks every address of the /24 whether it hosts our group. */
+object GScan {
+    fun find(prefix: String, port: Int, gid: String, timeoutMs: Int = 400, skip: String? = null): String? {
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(48)
+        val found = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        try {
+            val tasks = (1..254).map { i ->
+                val host = "$prefix$i"
+                java.util.concurrent.Callable {
+                    if (found.get() == null && host != skip) {
+                        try {
+                            Socket().use { s ->
+                                s.connect(InetSocketAddress(host, port), timeoutMs)
+                                s.soTimeout = timeoutMs * 2
+                                val o = DataOutputStream(s.getOutputStream()); val i2 = DataInputStream(s.getInputStream())
+                                val b = JSONObject().put("t", "hello").put("gid", gid).toString().toByteArray()
+                                o.writeInt(b.size); o.write(b); o.flush()
+                                val n = i2.readInt()
+                                if (n in 1..4096) {
+                                    val r = ByteArray(n); i2.readFully(r)
+                                    if (JSONObject(String(r)).optBoolean("ok")) found.compareAndSet(null, host)
+                                }
+                            }
+                        } catch (e: Throwable) {}
+                    }
+                    null
+                }
+            }
+            pool.invokeAll(tasks, 20, java.util.concurrent.TimeUnit.SECONDS)
+        } finally { pool.shutdownNow() }
+        return found.get()
     }
 }
