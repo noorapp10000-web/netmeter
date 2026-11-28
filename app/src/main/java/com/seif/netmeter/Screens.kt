@@ -107,7 +107,7 @@ fun Onboarding(vm: MainVM, askUsage: () -> Unit, askFine: () -> Unit, askNotif: 
     val pulse by inf.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1100), androidx.compose.animation.core.RepeatMode.Reverse), label = "p")
     Box(Modifier.fillMaxSize().background(Color(0xE6070A14))) {
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 22.dp, vertical = 24.dp),
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.Center,
         ) {
             Text(t("Let's get you set up"), style = MaterialTheme.typography.headlineMedium, color = Color.White)
