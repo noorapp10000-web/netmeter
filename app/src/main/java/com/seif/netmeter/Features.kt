@@ -94,14 +94,14 @@ class NmWidget : AppWidgetProvider() {
             p.color = Color_WHITE
             val ar = android.graphics.Path().apply { moveTo(lx - 11, ly - 2); lineTo(lx + 11, ly - 2); lineTo(lx, ly + 12); close() }
             c.drawPath(ar, p); c.drawRect(lx - 4f, ly - 14f, lx + 4f, ly - 1f, p)
-            text("NetMeter", 130f, 96f, 40f, 0xFFEAEFFB.toInt(), true, true)
+            text("NetMeter", 130f, 98f, 44f, 0xFFEAEFFB.toInt(), true, true)
             // today pill
             val label = t("Today")
-            p.textSize = 30f; p.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            p.textSize = 34f; p.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             val tw = p.measureText(label)
-            val pr = if (rtl) RectF(56f, 50f, 56f + tw + 52f, 118f) else RectF(W - 56f - tw - 52f, 50f, W - 56f, 118f)
+            val pr = if (rtl) RectF(56f, 46f, 56f + tw + 56f, 122f) else RectF(W - 56f - tw - 56f, 46f, W - 56f, 122f)
             p.color = 0x26FFFFFF; c.drawRoundRect(pr, 34f, 34f, p)
-            p.color = 0xFFC9D2EE.toInt(); p.textAlign = Paint.Align.CENTER; c.drawText(label, pr.centerX(), 94f, p)
+            p.color = 0xFFC9D2EE.toInt(); p.textAlign = Paint.Align.CENTER; c.drawText(label, pr.centerX(), 96f, p)
             // hero number
             val (num, unit) = Fmt.split(wifi + mobile)
             p.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); p.textSize = 150f
@@ -111,7 +111,7 @@ class NmWidget : AppWidgetProvider() {
             p.textSize = 56f; p.color = 0xFF9DB1FF.toInt()
             c.drawText(unit, X(56f + nw + 18f), 268f, p)
             // split bar
-            val bx0 = 56f; val bx1 = W - 56f; val by0 = 318f; val by1 = 346f
+            val bx0 = 56f; val bx1 = W - 56f; val by0 = 308f; val by1 = 340f
             p.color = 0x22FFFFFF
             c.drawRoundRect(RectF(bx0, by0, bx1, by1), 14f, 14f, p)
             val tot = (wifi + mobile).toFloat()
@@ -135,10 +135,10 @@ class NmWidget : AppWidgetProvider() {
             fun legend(color: Int, name: String, value: String, leftSide: Boolean) {
                 val x0 = if (leftSide) 64f else W - 64f
                 p.color = color
-                c.drawCircle(if (leftSide != rtl) x0 else (W - x0), 414f, 11f, p)
+                c.drawCircle(if (rtl) (W - x0) else x0, 408f, 12f, p)
                 val tx = if (leftSide) 92f else W - 92f
                 // name muted, value bold
-                p.textSize = 32f
+                p.textSize = 38f
                 p.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
                 val nmw = p.measureText(name + "  ")
                 p.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -147,9 +147,9 @@ class NmWidget : AppWidgetProvider() {
                 val sx = if (rtl) W - startLtr else startLtr
                 p.textAlign = if (rtl) Paint.Align.RIGHT else Paint.Align.LEFT
                 p.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL); p.color = 0xFF9AA6C4.toInt()
-                c.drawText(name, sx, 424f, p)
+                c.drawText(name, sx, 420f, p)
                 p.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); p.color = 0xFFEAEFFB.toInt()
-                c.drawText(value, if (rtl) sx - (nmw) else sx + nmw, 424f, p)
+                c.drawText(value, if (rtl) sx - (nmw) else sx + nmw, 420f, p)
             }
             legend(0xFF2DD4BF.toInt(), "Wi-Fi", Fmt.bytes(wifi), true)
             legend(0xFFFFA24C.toInt(), t("Mobile"), Fmt.bytes(mobile), false)
