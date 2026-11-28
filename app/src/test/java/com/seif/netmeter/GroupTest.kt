@@ -353,3 +353,177 @@ class GroupTest {
         assertNull(GScan.find("127.0.0.", a.eng.port, "some-other-group"))
     }
 }
+
+/** Admin loss, succession and other rare cases. */
+class GroupSuccessionTest {
+    private val clock = AtomicLong(1_800_000_000_000L)
+    private val peers = ArrayList<Peer>()
+    private fun peer(n: String, off: Long = 0) = Peer(n, clock, off).also { peers.add(it) }
+    @After fun down() { peers.forEach { it.stop() } }
+    private val H4 = 4 * 3_600_000L
+
+    private class World(val a: Peer, val ms: List<Peer>, val gid: String)
+
+    /** Admin plus n members who joined in order, everyone has reported twice so snapshots are fresh. */
+    private fun build(n: Int): World {
+        val a = peer("Admin"); val g = a.eng.createGroup("HomeNet")
+        val ms = ArrayList<Peer>()
+        for (i in 1..n) {
+            val m = peer("M$i")
+            m.env.daysByNet["HomeNet"] = listOf(GDay("2026-11-28", 1000L * i))
+            clock.addAndGet(1000)
+            assertEquals(GRes.OK, m.eng.join(a.eng.newInvite(g.gid)!!))
+            ms.add(m)
+        }
+        repeat(2) { for (m in ms) assertEquals(GRes.OK, m.eng.memberReport(g.gid, false)) }
+        return World(a, ms, g.gid)
+    }
+
+    private fun fail(m: Peer, gid: String, steps: Int, step: Long = H4): GRes {
+        var r = GRes.OK
+        repeat(steps) { clock.addAndGet(step); r = m.eng.memberReport(gid, false) }
+        return r
+    }
+
+    @Test fun adminDeletesAppFirstJoinerTakesOver() {
+        val w = build(2); val (m1, m2) = w.ms
+        w.a.stop()
+        assertNotEquals(GRes.TOOK_OVER, fail(m1, w.gid, 5))          // 20 h and 5 failures: not yet
+        assertEquals("member", m1.store.group(w.gid)!!.role)
+        assertEquals(GRes.TOOK_OVER, fail(m1, w.gid, 2))               // 28 h and 7 failures
+        val g1 = m1.store.group(w.gid)!!
+        assertEquals("admin", g1.role); assertEquals(2, GX.epoch(g1)); assertEquals(m1.env.self.id, g1.adminId)
+        assertEquals(listOf(m2.env.self.id), m1.store.members(w.gid).map { it.id })
+        val g2 = m2.store.group(w.gid)!!
+        assertEquals("member", g2.role); assertEquals(m1.env.self.id, g2.adminId); assertEquals(2, GX.epoch(g2))
+        assertEquals("ok", m1.store.member(w.gid, m2.env.self.id)!!.probe)
+        // the new admin gets everything again from the member's own history
+        assertEquals(GRes.OK, m2.eng.memberReport(w.gid, false))
+        assertEquals(2000L, m1.store.days(w.gid, m2.env.self.id).sumOf { it.bytes })
+        assertTrue(m1.env.events.any { it is GEvent.AdminChanged && it.me })
+        assertTrue(m2.env.events.any { it is GEvent.AdminChanged && !it.me })
+        // and it works as a normal admin: a Sync now reaches the member
+        assertEquals(GRes.OK, m1.eng.adminSyncNow(w.gid, null)[m2.env.self.id])
+    }
+
+    @Test fun secondJoinerWaitsLongerAndTakesOverIfFirstIsGone() {
+        val w = build(2); val m2 = w.ms[1]
+        w.a.stop(); w.ms[0].stop()
+        assertNotEquals(GRes.TOOK_OVER, fail(m2, w.gid, 9))            // 32 h
+        assertEquals("member", m2.store.group(w.gid)!!.role)
+        assertEquals(GRes.TOOK_OVER, fail(m2, w.gid, 1))               // 36 h
+        assertEquals("admin", m2.store.group(w.gid)!!.role)
+    }
+
+    @Test fun oldAdminComesBackAndStepsDown() {
+        val w = build(2)
+        w.a.stop()
+        assertEquals(GRes.TOOK_OVER, fail(w.ms[0], w.gid, 8))
+        w.a.server.start(w.a.eng.port)
+        w.a.eng.adminProbe(w.gid)
+        assertNull(w.a.store.group(w.gid))
+        assertTrue(w.a.env.events.any { it is GEvent.Superseded })
+        assertEquals("admin", w.ms[0].store.group(w.gid)!!.role)
+    }
+
+    @Test fun twoSuccessorsOnlyOneWins() {
+        val w = build(2); val (m1, m2) = w.ms
+        w.a.stop(); m2.stop()                      // the second member cannot hear the first announcement
+        assertEquals(GRes.TOOK_OVER, fail(m1, w.gid, 8))
+        assertEquals("ann", m1.store.member(w.gid, m2.env.self.id)!!.probe)
+        assertEquals(GRes.TOOK_OVER, fail(m2, w.gid, 10))
+        val ga = listOf(m1, m2).filter { it.store.group(w.gid)?.role == "admin" }
+        assertEquals(1, ga.size)
+        val winner = ga[0]; val loser = if (winner === m1) m2 else m1
+        val gl = loser.store.group(w.gid)!!
+        assertEquals("member", gl.role); assertEquals(winner.env.self.id, gl.adminId); assertEquals(2, GX.epoch(gl))
+        assertEquals(winner.env.self.id, minOf(m1.env.self.id, m2.env.self.id))
+    }
+
+    @Test fun memberWhoJoinedAfterTheLastSnapshotIsNotDeletedJustAsksToRejoin() {
+        val w = build(1); val m1 = w.ms[0]
+        val m3 = peer("Late"); clock.addAndGet(1000)
+        assertEquals(GRes.OK, m3.eng.join(w.a.eng.newInvite(w.gid)!!))
+        assertEquals(GRes.OK, m3.eng.memberReport(w.gid, false))
+        w.a.stop()
+        assertEquals(GRes.TOOK_OVER, fail(m1, w.gid, 8))
+        val g3 = m3.store.group(w.gid)!!
+        m3.store.putGroup(g3.copy(adminHost = "127.0.0.1", adminPort = m1.eng.port))
+        assertEquals(GRes.AUTH, m3.eng.memberReport(w.gid, false))
+        val after = m3.store.group(w.gid)!!
+        assertEquals("member", after.role); assertEquals("rejoin", after.lastError)
+    }
+
+    @Test fun adminReinstalledOnSamePhoneIsReplacedQuickly() {
+        val w = build(2); val (m1, m2) = w.ms
+        w.a.store.deleteGroup(w.gid)             // app answers but knows no such group
+        assertNotEquals(GRes.TOOK_OVER, m1.eng.memberReport(w.gid, false))
+        clock.addAndGet(11 * 60_000L)
+        assertEquals(GRes.TOOK_OVER, m1.eng.memberReport(w.gid, false))
+        assertEquals(m1.env.self.id, m2.store.group(w.gid)!!.adminId)
+    }
+
+    @Test fun samePhoneOnDifferentSubnetNeverTriggersTakeover() {
+        val w = build(2); val m1 = w.ms[0]
+        w.a.stop()
+        m1.env.host = "10.1.2.3"
+        assertNotEquals(GRes.TOOK_OVER, fail(m1, w.gid, 20))
+        assertEquals("member", m1.store.group(w.gid)!!.role)
+        m1.env.host = "127.0.0.1"
+        assertNotEquals(GRes.TOOK_OVER, fail(m1, w.gid, 1))
+    }
+
+    @Test fun onlyContinuousSilenceCounts() {
+        val w = build(2); val m1 = w.ms[0]
+        w.a.stop()
+        fail(m1, w.gid, 3)
+        w.a.server.start(w.a.eng.port)
+        assertEquals(GRes.OK, m1.eng.memberReport(w.gid, false))
+        w.a.stop()
+        assertNotEquals(GRes.TOOK_OVER, fail(m1, w.gid, 6))
+        assertEquals("member", m1.store.group(w.gid)!!.role)
+    }
+
+    @Test fun onlyTheFirstThreeAreSuccessors() {
+        val w = build(4)
+        assertEquals(3, GX.o(w.ms[2].store.group(w.gid)!!).optInt("rank"))
+        assertEquals(0, GX.o(w.ms[3].store.group(w.gid)!!).optInt("rank"))
+        assertFalse(GX.o(w.ms[3].store.group(w.gid)!!).has("snap"))
+        w.a.stop()
+        assertNotEquals(GRes.TOOK_OVER, fail(w.ms[3], w.gid, 40))
+        assertEquals("member", w.ms[3].store.group(w.gid)!!.role)
+    }
+
+    @Test fun ranksShiftWhenSomeoneLeaves() {
+        val w = build(3)
+        assertEquals(GRes.OK, w.ms[0].eng.memberLeave(w.gid))
+        assertEquals(GRes.OK, w.ms[1].eng.memberReport(w.gid, false))
+        assertEquals(GRes.OK, w.ms[2].eng.memberReport(w.gid, false))
+        assertEquals(1, GX.o(w.ms[1].store.group(w.gid)!!).optInt("rank"))
+        assertEquals(2, GX.o(w.ms[2].store.group(w.gid)!!).optInt("rank"))
+    }
+
+    @Test fun wrongClockIsReportedAsClockProblem() {
+        val w = build(1); val m = w.ms[0]
+        m.env.clockOffset = 3_600_000L
+        assertEquals(GRes.PROTOCOL, m.eng.memberReport(w.gid, false))
+        assertEquals("clock", m.store.group(w.gid)!!.lastError)
+        m.env.clockOffset = 0
+        assertEquals(GRes.OK, m.eng.memberReport(w.gid, false))
+    }
+
+    @Test fun scanOnlyAcceptsTheAdmin() {
+        val w = build(1)
+        assertEquals("127.0.0.1", GScan.find("127.0.0.", w.ms[0].eng.port, w.gid, 300, null, "member"))
+        assertNull(GScan.find("127.0.0.", w.ms[0].eng.port, w.gid, 300, null, "admin"))
+        assertEquals("127.0.0.1", GScan.find("127.0.0.", w.a.eng.port, w.gid, 300, null, "admin"))
+    }
+
+    @Test fun concurrentSyncPressesAreSerialised() {
+        val w = build(1); val m = w.ms[0]
+        val ts = (1..6).map { Thread { m.eng.memberReport(w.gid, true) } }
+        ts.forEach { it.start() }; ts.forEach { it.join() }
+        assertEquals(1, w.a.store.members(w.gid).size)
+        assertEquals("", m.store.group(w.gid)!!.lastError)
+    }
+}

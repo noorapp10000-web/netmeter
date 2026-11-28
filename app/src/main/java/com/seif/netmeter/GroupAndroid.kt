@@ -30,18 +30,18 @@ object GroupBus {
 }
 
 /* ------------------------- SQLite store ------------------------- */
-class GroupSql private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "groups.db", null, 1), GStore {
+class GroupSql private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "groups.db", null, 2), GStore {
     override fun onCreate(d: SQLiteDatabase) {
-        d.execSQL("CREATE TABLE grp(gid TEXT PRIMARY KEY, role TEXT, ssid TEXT, adminId TEXT, adminName TEXT, adminHost TEXT, adminPort INTEGER, key TEXT, createdTs INTEGER, joinedTs INTEGER, lastSyncTs INTEGER, lastError TEXT, pendingReport INTEGER)")
+        d.execSQL("CREATE TABLE grp(gid TEXT PRIMARY KEY, role TEXT, ssid TEXT, adminId TEXT, adminName TEXT, adminHost TEXT, adminPort INTEGER, key TEXT, createdTs INTEGER, joinedTs INTEGER, lastSyncTs INTEGER, lastError TEXT, pendingReport INTEGER, ext TEXT DEFAULT '')")
         d.execSQL("CREATE TABLE mem(gid TEXT, id TEXT, name TEXT, installTs INTEGER, joinedTs INTEGER, status TEXT, lastContact INTEGER, lastReportTs INTEGER, host TEXT, port INTEGER, key TEXT, probe TEXT, pendingSync INTEGER, leftTs INTEGER, PRIMARY KEY(gid,id))")
         d.execSQL("CREATE TABLE day(gid TEXT, mid TEXT, date TEXT, bytes INTEGER, PRIMARY KEY(gid,mid,date))")
         d.execSQL("CREATE TABLE inv(gid TEXT, tid TEXT, token TEXT, exp INTEGER, used INTEGER, PRIMARY KEY(gid,tid))")
     }
-    override fun onUpgrade(d: SQLiteDatabase, o: Int, n: Int) {}
+    override fun onUpgrade(d: SQLiteDatabase, o: Int, n: Int) { if (o < 2) d.execSQL("ALTER TABLE grp ADD COLUMN ext TEXT DEFAULT ''") }
 
     private fun gOf(c: android.database.Cursor) = GGroup(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5),
-        c.getInt(6), c.getString(7), c.getLong(8), c.getLong(9), c.getLong(10), c.getString(11) ?: "", c.getInt(12) == 1)
-    private val gCols = "gid,role,ssid,adminId,adminName,adminHost,adminPort,key,createdTs,joinedTs,lastSyncTs,lastError,pendingReport"
+        c.getInt(6), c.getString(7), c.getLong(8), c.getLong(9), c.getLong(10), c.getString(11) ?: "", c.getInt(12) == 1, c.getString(13) ?: "")
+    private val gCols = "gid,role,ssid,adminId,adminName,adminHost,adminPort,key,createdTs,joinedTs,lastSyncTs,lastError,pendingReport,ext"
     private fun mOf(c: android.database.Cursor) = GMember(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), c.getString(5),
         c.getLong(6), c.getLong(7), c.getString(8) ?: "", c.getInt(9), c.getString(10), c.getString(11) ?: "", c.getInt(12) == 1, c.getLong(13))
     private val mCols = "gid,id,name,installTs,joinedTs,status,lastContact,lastReportTs,host,port,key,probe,pendingSync,leftTs"
@@ -52,7 +52,7 @@ class GroupSql private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicat
         val v = ContentValues().apply {
             put("gid", g.gid); put("role", g.role); put("ssid", g.ssid); put("adminId", g.adminId); put("adminName", g.adminName); put("adminHost", g.adminHost)
             put("adminPort", g.adminPort); put("key", g.keyB64); put("createdTs", g.createdTs); put("joinedTs", g.joinedTs); put("lastSyncTs", g.lastSyncTs)
-            put("lastError", g.lastError); put("pendingReport", if (g.pendingReport) 1 else 0)
+            put("lastError", g.lastError); put("pendingReport", if (g.pendingReport) 1 else 0); put("ext", g.ext)
         }
         writableDatabase.insertWithOnConflict("grp", null, v, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -165,6 +165,9 @@ object GroupNotify {
                     GroupManager.syncSoon(ctx)
                 } else post(ctx, t("Sync now"), String.format(Lang.locale(), t("%s pressed Sync now"), e.fromName))
             }
+            is GEvent.AdminChanged -> if (e.me) post(ctx, t("You are now the admin"), t("The previous admin was unreachable, so you took over. Members are being told."))
+                else post(ctx, t("Admin changed"), String.format(Lang.locale(), t("%s is now the admin of your group."), e.adminName))
+            is GEvent.Superseded -> post(ctx, t("Admin changed"), String.format(Lang.locale(), t("%s took over as admin of your group, so you are no longer the admin."), e.adminName))
             is GEvent.Reported -> {}
         }
     }

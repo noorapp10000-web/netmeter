@@ -81,9 +81,19 @@ data class GGroup(
     val gid: String, val role: String, val ssid: String, val adminId: String, val adminName: String,
     val adminHost: String, val adminPort: Int, val keyB64: String, val createdTs: Long, val joinedTs: Long,
     val lastSyncTs: Long = 0, val lastError: String = "", val pendingReport: Boolean = false,
+    /** JSON: ep (admin epoch), rank (successor rank 1..3), snap (roster+keys for successors), un/fails/ng/ngn (admin-down counters). */
+    val ext: String = "",
 )
 
+object GX {
+    fun o(g: GGroup): JSONObject = try { JSONObject(if (g.ext.isEmpty()) "{}" else g.ext) } catch (e: Throwable) { JSONObject() }
+    fun epoch(g: GGroup) = o(g).optInt("ep", 1)
+    fun edit(g: GGroup, f: (JSONObject) -> Unit): GGroup { val x = o(g); f(x); return g.copy(ext = x.toString()) }
+    fun sub(h: String) = h.substringBeforeLast('.', "")
+}
+
 /** status: active, left, revoked. probe: "", ok, refused, timeout. */
+/** probe also takes the value "ann": a new admin still has to tell this member. */
 data class GMember(
     val gid: String, val id: String, val name: String, val installTs: Long, val joinedTs: Long,
     val status: String, val lastContact: Long, val lastReportTs: Long, val host: String, val port: Int,
@@ -151,9 +161,11 @@ sealed class GEvent {
     data class SyncAsked(val gid: String, val fromName: String, val fromAdmin: Boolean) : GEvent()
     data class Revoked(val gid: String, val adminName: String) : GEvent()
     data class Reported(val gid: String, val member: GMember) : GEvent()
+    data class AdminChanged(val gid: String, val adminName: String, val me: Boolean) : GEvent()
+    data class Superseded(val gid: String, val adminName: String) : GEvent()
 }
 
-enum class GRes { OK, NOT_ON_NETWORK, TIMEOUT, REFUSED, AUTH, EXPIRED, BAD_INVITE, NO_GROUP, REVOKED, PROTOCOL, NO_ADDRESS }
+enum class GRes { OK, NOT_ON_NETWORK, TIMEOUT, REFUSED, AUTH, EXPIRED, BAD_INVITE, NO_GROUP, REVOKED, PROTOCOL, NO_ADDRESS, TOOK_OVER, SUPERSEDED }
 
 class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
     companion object {
@@ -163,12 +175,21 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         const val CONNECT_MS = 2500
         const val IO_MS = 6000
         const val STALE_MS = 45 * 60_000L
+        const val PV = 2
+        const val MAX_SUCC = 3
+        const val TAKEOVER_MS = 24 * 3_600_000L
+        const val TAKEOVER_STEP_MS = 12 * 3_600_000L
+        const val NOGROUP_STEP_MS = 10 * 60_000L
+        const val MIN_FAILS = 6
         fun classify(e: Throwable): GRes = when (e) {
             is java.net.ConnectException -> if ((e.message ?: "").contains("refused", true)) GRes.REFUSED else GRes.TIMEOUT
             is SocketTimeoutException -> GRes.TIMEOUT
             else -> GRes.TIMEOUT
         }
     }
+
+    private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private fun lockFor(gid: String): Any = locks.getOrPut(gid) { Any() }
 
     private val seen = object : LinkedHashMap<String, Long>(256, 0.75f, true) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<String, Long>?) = size > 2000
@@ -204,7 +225,7 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
     }
 
     private fun sealed(key: ByteArray, gid: String, mid: String, body: JSONObject): JSONObject {
-        body.put("ts", env.now()).put("n", GCx.b64(GCx.rand(12)))
+        body.put("ts", env.now()).put("n", GCx.b64(GCx.rand(12))).put("pv", PV)
         val (iv, ct) = GCx.seal(key, "$gid|$mid", body.toString().toByteArray(Charsets.UTF_8))
         return JSONObject().put("t", "m").put("gid", gid).put("mid", mid).put("iv", iv).put("ct", ct)
     }
@@ -231,7 +252,7 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
 
     private fun hello(req: JSONObject): JSONObject {
         val g = store.group(req.optString("gid"))
-        return if (g != null && (g.role == "admin" || g.role == "member")) JSONObject().put("ok", true).put("role", g.role) else JSONObject().put("ok", false).put("err", "nogroup")
+        return if (g != null && (g.role == "admin" || g.role == "member")) JSONObject().put("ok", true).put("role", g.role).put("ep", GX.epoch(g)) else JSONObject().put("ok", false).put("err", "nogroup")
     }
 
     private fun join(req: JSONObject, remote: String): JSONObject {
@@ -260,26 +281,156 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         store.putMember(m)
         env.event(GEvent.Joined(gid, m))
         val body = JSONObject().put("ok", true).put("adminName", g.adminName).put("adminId", g.adminId).put("joinedTs", env.now())
-            .put("rejoin", old != null)
+            .put("rejoin", old != null).put("sn", snapFor(g, mid))
         // reply is sealed with the member key: only someone who knew the token can read it
         return sealed(key, gid, mid, body)
     }
 
+    private fun err(e: String) = JSONObject().put("ok", false).put("err", e)
+
     private fun message(req: JSONObject, remote: String): JSONObject {
         val gid = req.optString("gid"); val mid = req.optString("mid")
-        val g = store.group(gid) ?: return JSONObject().put("ok", false).put("err", "nogroup")
+        val g = store.group(gid) ?: return err("nogroup")
         val key: ByteArray; val member: GMember?
+        var rival = false
         if (g.role == "admin") {
-            member = store.member(gid, mid) ?: return JSONObject().put("ok", false).put("err", "unknown")
-            key = GCx.unb64(member.keyB64)
+            if (mid == env.self().id && g.keyB64.isNotEmpty()) { rival = true; member = null; key = GCx.unb64(g.keyB64) }
+            else {
+                member = store.member(gid, mid) ?: return err("unknown").also { if (GX.epoch(g) > 1) it.put("tk", true) }
+                key = GCx.unb64(member.keyB64)
+            }
         } else if (g.role == "member") {
-            if (mid != env.self().id) return JSONObject().put("ok", false).put("err", "unknown")
+            if (mid != env.self().id) return err("unknown")
             member = null; key = GCx.unb64(g.keyB64)
-        } else return JSONObject().put("ok", false).put("err", "nogroup")
-        val body = opened(key, gid, mid, req) ?: return JSONObject().put("ok", false).put("err", "auth")
-        if (!fresh(gid, body.optString("n"), body.optLong("ts"))) return JSONObject().put("ok", false).put("err", "replay")
-        val reply = if (g.role == "admin") adminHandle(g, member!!, body, remote) else memberHandle(g, body)
+        } else return err("nogroup")
+        val body = opened(key, gid, mid, req) ?: return err("auth")
+        if (Math.abs(env.now() - body.optLong("ts")) > SKEW_MS) return err("skew")
+        if (body.optInt("pv", 1) > PV) return err("newer")
+        if (!fresh(gid, body.optString("n"), body.optLong("ts"))) return err("replay")
+        val reply = if (rival) rivalHandle(g, body, remote) else if (g.role == "admin") adminHandle(g, member!!, body, remote) else memberHandle(g, body, remote)
         return sealed(key, gid, mid, reply)
+    }
+
+    /* ---------------- succession ---------------- */
+
+    private fun succIds(gid: String): List<String> =
+        store.members(gid).filter { it.status == "active" }.sortedWith(compareBy({ it.joinedTs }, { it.id })).take(MAX_SUCC).map { it.id }
+
+    /** What a member learns from the admin: the admin epoch, its own successor rank and, for successors, the roster with keys. */
+    private fun snapFor(g: GGroup, memberId: String): JSONObject {
+        val succ = succIds(g.gid); val rank = succ.indexOf(memberId) + 1
+        val o = JSONObject().put("ep", GX.epoch(g)).put("rank", rank)
+        if (rank > 0) {
+            val arr = JSONArray()
+            for (m in store.members(g.gid)) {
+                if (m.status != "active" || m.id == memberId) continue
+                arr.put(JSONObject().put("id", m.id).put("name", m.name).put("install", m.installTs).put("joined", m.joinedTs)
+                    .put("key", m.keyB64).put("host", m.host).put("port", m.port))
+            }
+            o.put("snap", JSONObject().put("created", g.createdTs).put("members", arr))
+        }
+        return o
+    }
+
+    private fun applySn(g: GGroup, b: JSONObject): GGroup {
+        val sn = b.optJSONObject("sn") ?: return GX.edit(g) { it.put("un", 0L).put("fails", 0).put("ng", 0L).put("ngn", 0) }
+        if (sn.optInt("ep", 1) < GX.epoch(g)) return g
+        return GX.edit(g) { o ->
+            o.put("ep", sn.optInt("ep", 1)).put("rank", sn.optInt("rank", 0))
+            val snap = sn.optJSONObject("snap"); if (snap != null) o.put("snap", snap) else o.remove("snap")
+            o.put("un", 0L).put("fails", 0).put("ng", 0L).put("ngn", 0)
+        }
+    }
+
+    private fun info(g: GGroup) = JSONObject().put("ep", GX.epoch(g)).put("aid", if (g.role == "admin") env.self().id else g.adminId)
+        .put("aname", if (g.role == "admin") env.self().name else g.adminName).put("port", if (g.role == "admin") port else g.adminPort)
+        .put("host", if (g.role == "admin") "" else g.adminHost)
+
+    private fun superseded(g: GGroup) = info(g).put("ok", false).put("superseded", true)
+
+    /** A message addressed to us by our own member key while we are admin: a rival successor or the old admin. */
+    private fun rivalHandle(g: GGroup, b: JSONObject, remote: String): JSONObject =
+        if (b.optString("type") == "newadmin") acceptNewAdmin(g, b, remote) else superseded(g)
+
+    private fun beats(ep: Int, aid: String, g: GGroup): Boolean { val cur = GX.epoch(g); return ep > cur || (ep == cur && aid < g.adminId) }
+
+    private fun acceptNewAdmin(g: GGroup, b: JSONObject, remote: String): JSONObject {
+        val ep = b.optInt("ep"); val aid = b.optString("aid"); val aname = b.optString("aname").take(40)
+        val port = b.optInt("port")
+        if (aid.isEmpty() || port !in 1..65535) return err("bad")
+        if (g.role == "member" && aid == g.adminId && ep == GX.epoch(g)) {
+            store.putGroup(g.copy(adminHost = remote, adminPort = port)); return JSONObject().put("ok", true)
+        }
+        if (g.role == "admin" && aid == env.self().id) return JSONObject().put("ok", true)
+        if (!beats(ep, aid, g)) return superseded(g)
+        if (g.role == "admin") {
+            val keep = g.keyB64; val joined = g.joinedTs; val created = g.createdTs
+            store.deleteGroup(g.gid)
+            store.putGroup(GGroup(g.gid, "member", g.ssid, aid, aname, remote, port, keep, created, joined, 0L, "", true, JSONObject().put("ep", ep).toString()))
+            env.event(GEvent.Superseded(g.gid, aname))
+        } else {
+            store.putGroup(GX.edit(g.copy(adminId = aid, adminName = aname, adminHost = remote, adminPort = port, pendingReport = true, lastError = "")) { it.put("ep", ep).put("un", 0L).put("fails", 0).put("ng", 0L).put("ngn", 0).remove("rank"); it.remove("snap") })
+            env.event(GEvent.AdminChanged(g.gid, aname, false))
+        }
+        return JSONObject().put("ok", true)
+    }
+
+    /** A member told us (or we learned) that a newer admin exists. */
+    private fun handleSuperseded(g: GGroup, b: JSONObject, fallbackHost: String): Boolean {
+        val ep = b.optInt("ep"); val aid = b.optString("aid"); val aname = b.optString("aname").take(40)
+        if (aid.isEmpty() || aid == env.self().id || !beats(ep, aid, g)) return false
+        val host = b.optString("host").ifEmpty { fallbackHost }; val port = b.optInt("port")
+        val keep = g.keyB64; val joined = g.joinedTs; val created = g.createdTs
+        store.deleteGroup(g.gid)
+        if (keep.isNotEmpty() && host.isNotEmpty() && port in 1..65535)
+            store.putGroup(GGroup(g.gid, "member", g.ssid, aid, aname, host, port, keep, created, joined, 0L, "", true, JSONObject().put("ep", ep).toString()))
+        env.event(GEvent.Superseded(g.gid, aname))
+        return true
+    }
+
+    private fun takeOver(g: GGroup, snap: JSONObject) {
+        val me = env.self(); val ep = GX.epoch(g) + 1; val now = env.now()
+        store.deleteGroup(g.gid)
+        store.putGroup(GGroup(g.gid, "admin", g.ssid, me.id, me.name, "", 0, g.keyB64, snap.optLong("created", g.createdTs), g.joinedTs, now, "", false,
+            JSONObject().put("ep", ep).put("took", now).put("prev", g.adminName).toString()))
+        val arr = snap.optJSONArray("members") ?: JSONArray()
+        for (i in 0 until arr.length()) {
+            val a = arr.optJSONObject(i) ?: continue
+            store.putMember(GMember(g.gid, a.getString("id"), a.optString("name"), a.optLong("install"), a.optLong("joined"), "active", 0L, 0L,
+                a.optString("host"), a.optInt("port"), a.getString("key"), "ann", false, 0L))
+        }
+        env.event(GEvent.AdminChanged(g.gid, me.name, true))
+        adminProbe(g.gid)
+    }
+
+    private fun maybeTakeOver(g: GGroup): Boolean {
+        val o = GX.o(g); val rank = o.optInt("rank", 0)
+        if (rank !in 1..MAX_SUCC) return false
+        val snap = o.optJSONObject("snap") ?: return false
+        val now = env.now()
+        val un = o.optLong("un", 0); val fails = o.optInt("fails", 0); val ng = o.optLong("ng", 0); val ngn = o.optInt("ngn", 0)
+        val slow = un > 0 && fails >= MIN_FAILS && now - un >= TAKEOVER_MS + (rank - 1) * TAKEOVER_STEP_MS
+        val fast = ng > 0 && ngn >= 2 && now - ng >= NOGROUP_STEP_MS * rank
+        if (!slow && !fast) return false
+        takeOver(g, snap)
+        return true
+    }
+
+    /** Count an admin failure. Only counts while we are on the same subnet as the admin, so a same-named Wi-Fi elsewhere never triggers a takeover. */
+    private fun noteDown(g0: GGroup, r: GRes, definitive: Boolean): GRes {
+        var g = g0.copy(lastError = r.name.lowercase(), pendingReport = true)
+        val me = env.localHost()
+        val sameNet = me == null || g.adminHost.isEmpty() || GX.sub(me) == GX.sub(g.adminHost)
+        if (sameNet) {
+            val now = env.now()
+            g = GX.edit(g) { o ->
+                if (definitive) { if (o.optLong("ng", 0) == 0L) o.put("ng", now); o.put("ngn", o.optInt("ngn", 0) + 1) }
+                else { if (o.optLong("un", 0) == 0L) o.put("un", now); o.put("fails", o.optInt("fails", 0) + 1) }
+            }
+        }
+        store.putGroup(g)
+        if (sameNet && maybeTakeOver(g)) return GRes.TOOK_OVER
+        return r
     }
 
     private fun adminHandle(g: GGroup, m0: GMember, b: JSONObject, remote: String): JSONObject {
@@ -287,6 +438,11 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         if (m.status == "revoked") return JSONObject().put("ok", false).put("revoked", true)
         when (b.optString("type")) {
             "report" -> {
+                val rep = b.optInt("ep", 0)
+                if (rep > GX.epoch(g)) {
+                    val adm = b.optJSONObject("adm")
+                    if (adm != null) { val bi = JSONObject().put("ep", rep).put("aid", adm.optString("aid")).put("aname", adm.optString("aname")).put("host", adm.optString("host")).put("port", adm.optInt("port")); if (handleSuperseded(g, bi, remote)) return JSONObject().put("ok", false).put("superseded", true) }
+                }
                 val arr = b.optJSONArray("days") ?: JSONArray()
                 val days = ArrayList<GDay>()
                 for (i in 0 until minOf(arr.length(), 800)) {
@@ -303,7 +459,7 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
                 store.putMember(m)
                 env.event(GEvent.Reported(g.gid, m))
                 if (b.optBoolean("notify")) env.event(GEvent.SyncAsked(g.gid, m.name, false))
-                return JSONObject().put("ok", true).put("adminTs", env.now())
+                return JSONObject().put("ok", true).put("adminTs", env.now()).put("sn", snapFor(g, m.id)).put("aid", g.adminId).put("aname", g.adminName)
             }
             "leave" -> {
                 m = m.copy(status = "left", leftTs = env.now(), lastContact = env.now())
@@ -320,7 +476,10 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         return JSONObject().put("ok", false).put("err", "bad")
     }
 
-    private fun memberHandle(g: GGroup, b: JSONObject): JSONObject {
+    private fun memberHandle(g: GGroup, b: JSONObject, remote: String): JSONObject {
+        if (b.optString("type") == "newadmin") return acceptNewAdmin(g, b, remote)
+        val aep = b.optInt("ep", 0)
+        if (aep != 0 && aep < GX.epoch(g)) return superseded(g)
         when (b.optString("type")) {
             "sync" -> {
                 env.event(GEvent.SyncAsked(g.gid, g.adminName, true))
@@ -362,10 +521,11 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         for (m in store.members(gid)) {
             if (memberId != null && m.id != memberId) continue
             if (m.status != "active") continue
-            val r = pushToMember(g, m, "sync")
+            val r = pushToMember(g, m, if (m.probe == "ann") "newadmin" else "sync")
             out[m.id] = r
+            if (r == GRes.SUPERSEDED) return out
             val cur = store.member(gid, m.id) ?: continue
-            store.putMember(cur.copy(pendingSync = r != GRes.OK, probe = probeOf(r, cur.probe), lastContact = if (r == GRes.OK) env.now() else cur.lastContact))
+            store.putMember(cur.copy(pendingSync = r != GRes.OK && cur.probe != "ann", probe = if (cur.probe == "ann" && r != GRes.OK) "ann" else probeOf(r, cur.probe), lastContact = if (r == GRes.OK) env.now() else cur.lastContact))
         }
         return out
     }
@@ -377,9 +537,12 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         if (m.host.isEmpty() || m.port == 0) return GRes.NO_ADDRESS
         return try {
             val key = GCx.unb64(m.keyB64)
-            val resp = call(m.host, m.port, sealed(key, g.gid, m.id, JSONObject().put("type", type)))
+            val body = JSONObject().put("type", type).put("ep", GX.epoch(g))
+            if (type == "newadmin") body.put("aid", env.self().id).put("aname", env.self().name).put("port", port)
+            val resp = call(m.host, m.port, sealed(key, g.gid, m.id, body))
             val b = opened(key, g.gid, m.id, resp)
-            if (b != null && b.optBoolean("ok")) GRes.OK else if (resp.optString("err") == "auth" || b == null) GRes.AUTH else GRes.PROTOCOL
+            if (b != null && b.optBoolean("superseded")) { if (handleSuperseded(g, b, m.host)) GRes.SUPERSEDED else GRes.PROTOCOL }
+            else if (b != null && b.optBoolean("ok")) GRes.OK else if (resp.optString("err") == "auth" || b == null) GRes.AUTH else GRes.PROTOCOL
         } catch (e: Throwable) { classify(e) }
     }
 
@@ -389,10 +552,11 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         var n = 0
         for (m in store.members(gid)) {
             if (m.status != "active") continue
-            if (env.now() - m.lastContact < STALE_MS && !m.pendingSync) continue
-            val r = pushToMember(g, m, if (m.pendingSync) "sync" else "ping")
+            if (env.now() - m.lastContact < STALE_MS && !m.pendingSync && m.probe != "ann") continue
+            val r = pushToMember(g, m, if (m.probe == "ann") "newadmin" else if (m.pendingSync) "sync" else "ping")
+            if (r == GRes.SUPERSEDED) return n
             val cur = store.member(gid, m.id) ?: continue
-            store.putMember(cur.copy(probe = probeOf(r, cur.probe), lastContact = if (r == GRes.OK) env.now() else cur.lastContact, pendingSync = if (r == GRes.OK) false else cur.pendingSync))
+            store.putMember(cur.copy(probe = if (cur.probe == "ann" && r != GRes.OK) "ann" else probeOf(r, cur.probe), lastContact = if (r == GRes.OK) env.now() else cur.lastContact, pendingSync = if (r == GRes.OK) false else cur.pendingSync))
             n++
         }
         return n
@@ -437,13 +601,16 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         }
         val b = opened(key, inv.gid, me.id, resp) ?: return GRes.AUTH
         if (!b.optBoolean("ok") || b.optString("adminId") != inv.adminId) return GRes.AUTH
-        store.putGroup(GGroup(inv.gid, "member", inv.ssid, inv.adminId, b.optString("adminName", inv.adminName), host, inv.port,
-            GCx.b64(key), env.now(), env.now(), 0L, "", true))
+        val g1 = GGroup(inv.gid, "member", inv.ssid, inv.adminId, b.optString("adminName", inv.adminName), host, inv.port,
+            GCx.b64(key), env.now(), env.now(), 0L, "", true)
+        store.putGroup(applySn(g1, b))
         return GRes.OK
     }
 
     /** Send our usage on the group network to the admin. notify=true when the user pressed "Sync now". */
-    fun memberReport(gid: String, notify: Boolean): GRes {
+    fun memberReport(gid: String, notify: Boolean): GRes = synchronized(lockFor(gid)) { memberReport0(gid, notify) }
+
+    private fun memberReport0(gid: String, notify: Boolean): GRes {
         var g = store.group(gid) ?: return GRes.NO_GROUP
         if (g.role != "member") return GRes.NO_GROUP
         if (env.ssid() != g.ssid) { store.putGroup(g.copy(lastError = "offnet", pendingReport = true)); return GRes.NOT_ON_NETWORK }
@@ -452,26 +619,36 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         val days = JSONArray()
         for (d in env.days(g.ssid, g.joinedTs)) days.put(JSONArray().put(d.date).put(d.bytes))
         val body = JSONObject().put("type", "report").put("name", me.name).put("install", me.installTs).put("port", port)
-            .put("notify", notify).put("days", days)
+            .put("notify", notify).put("days", days).put("ep", GX.epoch(g))
+            .put("adm", JSONObject().put("aid", g.adminId).put("aname", g.adminName).put("host", g.adminHost).put("port", g.adminPort))
         val req = sealed(key, gid, me.id, body)
         var resp: JSONObject
         try { resp = call(g.adminHost, g.adminPort, req) } catch (e: Throwable) {
-            val h2 = env.findHost(g)
-            if (h2 == null) { val r = classify(e); store.putGroup(g.copy(lastError = r.name.lowercase(), pendingReport = true)); return r }
-            try { resp = call(h2, g.adminPort, req); g = g.copy(adminHost = h2) } catch (e2: Throwable) {
-                val r = classify(e2); store.putGroup(g.copy(lastError = r.name.lowercase(), pendingReport = true)); return r
-            }
+            val h2 = env.findHost(g) ?: return noteDown(g, classify(e), false)
+            try { resp = call(h2, g.adminPort, req); g = g.copy(adminHost = h2) } catch (e2: Throwable) { return noteDown(g, classify(e2), false) }
         }
         val b = opened(key, gid, me.id, resp)
         if (b == null) {
-            if (resp.optString("err") == "replay") { store.putGroup(g.copy(lastError = "clock", pendingReport = true)); return GRes.PROTOCOL }
-            if (resp.optBoolean("revoked") || resp.optString("err") == "unknown") {
-                store.deleteGroup(gid); env.event(GEvent.Revoked(gid, g.adminName)); return GRes.REVOKED
+            when (resp.optString("err")) {
+                "replay", "skew" -> { store.putGroup(g.copy(lastError = "clock", pendingReport = true)); return GRes.PROTOCOL }
+                "newer" -> { store.putGroup(g.copy(lastError = "version", pendingReport = true)); return GRes.PROTOCOL }
+                "nogroup" -> return noteDown(g, GRes.REFUSED, true)
+                "unknown" -> {
+                    if (resp.optBoolean("tk")) { store.putGroup(g.copy(lastError = "rejoin", pendingReport = false)); return GRes.AUTH }
+                    store.deleteGroup(gid); env.event(GEvent.Revoked(gid, g.adminName)); return GRes.REVOKED
+                }
             }
             store.putGroup(g.copy(lastError = "auth", pendingReport = true)); return GRes.AUTH
         }
         if (b.optBoolean("revoked")) { store.deleteGroup(gid); env.event(GEvent.Revoked(gid, g.adminName)); return GRes.REVOKED }
+        if (b.optBoolean("superseded")) { store.putGroup(g.copy(lastError = "protocol", pendingReport = true)); return GRes.PROTOCOL }
         if (!b.optBoolean("ok")) { store.putGroup(g.copy(lastError = "protocol", pendingReport = true)); return GRes.PROTOCOL }
+        g = applySn(g, b)
+        val aid = b.optString("aid")
+        if (aid.isNotEmpty() && aid != g.adminId) {
+            g = g.copy(adminId = aid, adminName = b.optString("aname", g.adminName).ifEmpty { g.adminName })
+            env.event(GEvent.AdminChanged(gid, g.adminName, false))
+        }
         store.putGroup(g.copy(lastSyncTs = env.now(), lastError = "", pendingReport = false))
         return GRes.OK
     }
@@ -569,7 +746,7 @@ data class GStats(val today: Long, val last7: Long, val month: Long, val total: 
 
 /** Finds a peer again after its address changed: asks every address of the /24 whether it hosts our group. */
 object GScan {
-    fun find(prefix: String, port: Int, gid: String, timeoutMs: Int = 400, skip: String? = null): String? {
+    fun find(prefix: String, port: Int, gid: String, timeoutMs: Int = 400, skip: String? = null, role: String? = "admin"): String? {
         val pool = java.util.concurrent.Executors.newFixedThreadPool(48)
         val found = java.util.concurrent.atomic.AtomicReference<String?>(null)
         try {
@@ -587,7 +764,7 @@ object GScan {
                                 val n = i2.readInt()
                                 if (n in 1..4096) {
                                     val r = ByteArray(n); i2.readFully(r)
-                                    if (JSONObject(String(r)).optBoolean("ok")) found.compareAndSet(null, host)
+                                    val jr = JSONObject(String(r)); if (jr.optBoolean("ok") && (role == null || jr.optString("role") == role)) found.compareAndSet(null, host)
                                 }
                             }
                         } catch (e: Throwable) {}

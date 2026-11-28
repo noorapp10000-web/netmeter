@@ -87,6 +87,8 @@ object GroupUi {
         GRes.REVOKED -> t("You were removed from this group")
         GRes.PROTOCOL -> t("Sync failed. Check that both phones have the correct date and time")
         GRes.NO_ADDRESS -> t("Waiting for the other phone to connect first")
+        GRes.TOOK_OVER -> t("You are now the admin")
+        GRes.SUPERSEDED -> t("Someone else is now the admin of this group")
     }
 
     fun ago(ts: Long): String {
@@ -439,12 +441,19 @@ private fun MemberCard(g: GGroup, ssidNow: String?) {
         }
         Spacer(Modifier.height(10.dp))
         StatLine(t("Last sync"), GroupUi.ago(g.lastSyncTs))
-        if (g.pendingReport && g.lastError.isNotEmpty()) {
+        val rk = GX.o(g).optInt("rank", 0)
+        if (rk in 1..GEngine.MAX_SUCC) {
+            Text(String.format(Lang.locale(), t("You are backup admin #%d. If the admin is unreachable for over a day, you take over."), rk), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+        }
+        if (g.lastError.isNotEmpty() && (g.pendingReport || g.lastError == "rejoin")) {
             val msg = when (g.lastError) {
                 "offnet" -> t("Waiting until you are on the group's Wi-Fi")
                 "timeout" -> t("Admin not reachable yet. Will retry automatically")
                 "refused" -> t("Admin's app is not running. Will retry automatically")
                 "clock" -> t("Sync failed. Check that both phones have the correct date and time")
+                "rejoin" -> t("The admin changed and could not restore you. Ask the new admin for a new invite.")
+                "version" -> t("Update NetMeter on both phones")
                 else -> t("Will retry automatically")
             }
             Text(msg, style = MaterialTheme.typography.bodySmall, color = MobileColor)
@@ -520,7 +529,7 @@ fun GroupDialogs() {
             icon = { Icon(Icons.Rounded.Groups, null, tint = Accent) },
             title = { Text(String.format(Lang.locale(), t("Join %s's group?"), inv.adminName)) },
             text = {
-                Text(String.format(Lang.locale(), t("Network: %s. %s will see your name, when you installed the app, and your total data usage on this Wi-Fi only. Never your apps, never other networks, never mobile data. You can leave any time."), inv.ssid, inv.adminName))
+                Text(String.format(Lang.locale(), t("Network: %s. %s will see your name, when you installed the app, and your total data usage on this Wi-Fi only. Never your apps, never other networks, never mobile data. You can leave any time."), inv.ssid, inv.adminName) + "\n\n" + t("If the admin disappears for over a day, one of the first three people who joined takes over as admin and then sees the same totals."))
             },
             confirmButton = { TextButton(onClick = { GroupUi.join(ctx, inv) }) { Text(t("Join")) } },
             dismissButton = { TextButton(onClick = { GroupUi.confirm = null }) { Text(t("Cancel")) } },
