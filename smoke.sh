@@ -22,6 +22,8 @@ tapt "Français"; adb exec-out screencap -p > out/a4_picker_fr.png
 adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml | grep -c "text=\"Continuer\"" > out/a_picker_fr_label.txt
 tapt "English"; adb exec-out screencap -p > out/a5_picker_en.png
 tapt "Continue"; sleep 2; adb exec-out screencap -p > out/a6_after_continue.png
+tap $((W*50/100)) $((H*39/100)); adb shell input text Seif; sleep 1; adb exec-out screencap -p > out/a6b_name_typed.png
+adb shell input keyevent 111; sleep 1; tapt "Continue"; sleep 2; adb exec-out screencap -p > out/a6c_after_name.png
 adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml | grep -c "Let's get you set up" > out/a_onb_after_picker.txt
 adb shell pidof $P > out/a_pid.txt
 adb logcat -d > out/a_logcat.txt
