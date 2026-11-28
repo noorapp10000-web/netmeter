@@ -26,6 +26,13 @@ jobs:
         with:
           name: unit-reports
           path: app/build/reports/tests/testDebugUnitTest
+      - name: Lint NewApi (min SDK 26 safety)
+        run: gradle lintDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lint-report
+          path: app/build/reports/lint-results-debug.html
       - run: gradle assembleRelease --stacktrace
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk NetMeter.apk
@@ -60,8 +67,35 @@ jobs:
         with:
           name: smoke-out
           path: out
+  smoke27:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NetMeter-apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        timeout-minutes: 15
+        with:
+          api-level: 27
+          arch: x86
+          profile: pixel_3a
+          target: default
+          disable-animations: false
+          script: bash smoke27.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke27-out
+          path: out27
   publish:
-    needs: [build, smoke]
+    needs: [build, smoke, smoke27]
     if: contains(github.event.head_commit.message, '[release]')
     runs-on: ubuntu-latest
     steps:
