@@ -58,7 +58,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicationCon
 object Perm {
     fun hasUsageAccess(ctx: Context): Boolean {
         val ops = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-        val mode = ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+        val mode = if (android.os.Build.VERSION.SDK_INT >= 29) ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+        else @Suppress("DEPRECATION") ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
         return mode == AppOpsManager.MODE_ALLOWED
     }
     fun hasNotif(ctx: Context) = android.os.Build.VERSION.SDK_INT < 33 ||

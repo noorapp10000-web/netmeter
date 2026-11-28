@@ -620,7 +620,7 @@ object BgHealth {
     )
     private fun p(ctx: Context) = ctx.getSharedPreferences("nm", Context.MODE_PRIVATE)
     fun isOem(): Boolean = android.os.Build.MANUFACTURER.lowercase() in setOf("oppo", "realme", "oneplus", "xiaomi", "redmi", "poco", "vivo", "huawei", "honor", "samsung")
-    fun restricted(ctx: Context): Boolean = try { (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isBackgroundRestricted } catch (e: Throwable) { false }
+    fun restricted(ctx: Context): Boolean = try { android.os.Build.VERSION.SDK_INT >= 28 && (ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isBackgroundRestricted } catch (e: Throwable) { false }
     fun autostartSeen(ctx: Context) = p(ctx).getBoolean("autostart_seen", false)
     /** 5th onboarding step is done when Android does not restrict us, and (on phone brands with an auto-start list) the user visited that list. */
     fun stepDone(ctx: Context) = !restricted(ctx) && (!isOem() || autostartSeen(ctx))
