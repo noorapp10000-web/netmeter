@@ -53,9 +53,9 @@ sleep 1; adb exec-out screencap -p > out/s0_splash_a.png
 sleep 1; adb exec-out screencap -p > out/s0_splash_b.png
 sleep 1; adb exec-out screencap -p > out/s0_splash_c.png
 sleep 4; adb exec-out screencap -p > out/s1_overview.png
-tap $((W*37/100)) $Y; adb exec-out screencap -p > out/s2_networks.png
-tap $((W*62/100)) $Y; adb exec-out screencap -p > out/s3_apps.png
-tap $((W*87/100)) $Y; adb exec-out screencap -p > out/s4_settings.png
+tap $((W*30/100)) $Y; adb exec-out screencap -p > out/s2_networks.png
+tap $((W*50/100)) $Y; adb exec-out screencap -p > out/s3_apps.png
+tap $((W*90/100)) $Y; adb exec-out screencap -p > out/s4_settings.png
 adb shell input swipe $((W/2)) $((H*70/100)) $((W/2)) $((H*20/100)); sleep 1
 adb shell input swipe $((W/2)) $((H*70/100)) $((W/2)) $((H*20/100)); sleep 1
 adb exec-out screencap -p > out/s5_settings_bottom.png
@@ -68,7 +68,7 @@ find_tap "Dark"; adb exec-out screencap -p > out/s5b_dark.png
 find_tap "Deutsch"; adb exec-out screencap -p > out/s5c_deutsch.png
 find_tap "English"; find_tap "Light"; adb exec-out screencap -p > out/s5d_light.png
 adb logcat -d > out/logcat_settings.txt; grep -E 'FATAL EXCEPTION|Process: com.seif.netmeter' -A25 out/logcat_settings.txt | head -60 > out/settings_crash.txt; adb shell pidof $P > out/settings_pid.txt
-tap $((W*12/100)) $Y; adb exec-out screencap -p > out/s6_overview2.png
+tap $((W*10/100)) $Y; adb exec-out screencap -p > out/s6_overview2.png
 try_tap() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; XY=$(adb exec-out cat /sdcard/u.xml | python3 -c "
 import sys,re
 x=sys.stdin.read()
@@ -90,7 +90,7 @@ for n in nodes:
             print((bb[0]+bb[2])//2,(bb[1]+bb[3])//2); break")
  if [ -n "$XY" ]; then adb shell input tap $XY; sleep 2; return 0; fi; return 1; }
 # F1: live speed notification toggle + widget pin
-tap $((W*87/100)) $Y
+tap $((W*90/100)) $Y
 for i in 1 2 3 4 5 6; do adb shell input swipe $((W/2)) $((H*30/100)) $((W/2)) $((H*75/100)); sleep 0.5; done
 find_tap "Live speed in notification"; sleep 2
 adb exec-out screencap -p > out/f_speed_toggle.png
@@ -139,13 +139,13 @@ adb exec-out screencap -p > out/acc1.png
 adb shell dumpsys netstats | grep -i "wlan\|ident=" | head -5 >> out/acc.txt
 # F2: networks comparison, apps limit, share card
 adb shell am start -n $P/.MainActivity; sleep 3
-tap $((W*37/100)) $Y; sleep 2; adb exec-out screencap -p > out/f_networks.png
-tap $((W*62/100)) $Y; sleep 2; adb exec-out screencap -p > out/f_apps.png
+tap $((W*30/100)) $Y; sleep 2; adb exec-out screencap -p > out/f_networks.png
+tap $((W*50/100)) $Y; sleep 2; adb exec-out screencap -p > out/f_apps.png
 tap_first_card; adb exec-out screencap -p > out/f_limit_dialog.png
 try_tap "100 MB"; sleep 8
 adb exec-out screencap -p > out/f_apps_limit.png
 adb shell dumpsys notification --noredact | grep -B2 -A12 "limit" > out/f_limit_notif.txt
-tap $((W*12/100)) $Y; sleep 2
+tap $((W*10/100)) $Y; sleep 2
 try_tap "Share stats"; sleep 4
 adb exec-out screencap -p > out/f_share_chooser.png
 adb exec-out cat /sdcard/Android/data/$P/files/netmeter_stats.png > out/share_card.png

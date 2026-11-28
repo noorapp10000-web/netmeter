@@ -56,8 +56,10 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     var location by mutableStateOf(Perm.hasLocation(app))
     var bgLocation by mutableStateOf(Perm.hasBgLocation(app))
     var notif by mutableStateOf(Perm.hasNotif(app))
+    var bgOk by mutableStateOf(BgHealth.stepDone(app))
+    var bgProblem by mutableStateOf<String?>(null)
     var battery by mutableStateOf(Perm.hasBattery(app))
-    val allGranted get() = usageAccess && location && notif && battery
+    val allGranted get() = usageAccess && location && notif && battery && bgOk
 
     fun refreshPerms() {
         val a = getApplication<Application>()
@@ -66,6 +68,8 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         bgLocation = Perm.hasBgLocation(a)
         notif = Perm.hasNotif(a)
         battery = Perm.hasBattery(a)
+        bgOk = BgHealth.stepDone(a)
+        bgProblem = try { BgHealth.problem(a) } catch (e: Throwable) { null }
     }
 
     fun reload(collect: Boolean) {
@@ -89,6 +93,11 @@ class MainActivity : ComponentActivity() {
     private val vm: MainVM by viewModels()
 
     private fun handle(i: Intent?) {
+        val tabX = i?.getIntExtra("tab", -1) ?: -1
+        if (tabX in 0..4) { vm.tab = tabX; i?.removeExtra("tab") }
+        i?.data?.let { u ->
+            if (u.scheme == "netmeter") { GInvite.decode(u.toString())?.let { GroupUi.confirm = it; vm.tab = 3 } }
+        }
         val day = i?.getLongExtra("open_day", -1L) ?: -1L
         if (day > 0) {
             val d = java.time.Instant.ofEpochMilli(day).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
@@ -160,6 +169,7 @@ fun Root() {
             try { ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName))) }
             catch (e: Throwable) { try { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (e2: Throwable) { openAppSettings(ctx) } }
         },
+        askBg = { BgHealth.openSettings(ctx, null); vm.refreshPerms() },
         askNotif = { if (android.os.Build.VERSION.SDK_INT >= 33) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) },
         askFine = { fineLauncher.launch(android.Manifest.permission.ACCESS_FINE_LOCATION) },
         askLocation = {
@@ -172,6 +182,11 @@ fun Root() {
         ctx.getSharedPreferences("nm", Context.MODE_PRIVATE).edit().putBoolean("lang_chosen", true).apply()
         langChosen = true
     }
+    var nameSet by remember { mutableStateOf(GroupUi.deviceName(ctx).isNotEmpty()) }
+    if (langChosen && !nameSet) NameScreen { nameSet = true; GroupBus.bump() }
+    LaunchedEffect(resumed) { while (resumed) { vm.refreshPerms(); delay(20_000) } }
+    val bp = vm.bgProblem
+    if (langChosen && nameSet && bp != null && vm.allGranted) BackgroundBlock(bp) { vm.refreshPerms() }
     if (showSplash) Splash { showSplash = false }
     }
 }

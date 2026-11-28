@@ -34,6 +34,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         try { Lang.load(this) } catch (e: Throwable) {}
+        try { BgHealth.noteStart(this) } catch (e: Throwable) {}
         try { Scheduler.setup(this) } catch (e: Throwable) {}
         Notifs.schedule(this)
         SpeedService.apply(this)
