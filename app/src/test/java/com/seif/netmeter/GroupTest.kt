@@ -185,7 +185,7 @@ class GroupTest {
         assertFalse(a.store.members(gid).single().pendingSync)
         m.stop() // member app dies
         val r2 = a.eng.adminSyncNow(gid, null)
-        assertEquals(GRes.REFUSED, r2.values.single())
+        assertEquals("r2=$r2 mem=${a.store.members(gid).single()}", GRes.REFUSED, r2.values.single())
         val mem = a.store.members(gid).single()
         assertTrue(mem.pendingSync); assertEquals("refused", mem.probe)
         // admin on another network: nothing is sent
@@ -267,7 +267,7 @@ class GroupTest {
         clock.addAndGet(GEngine.STALE_MS + 1000)
         m.stop()
         a.eng.adminProbe(gid)
-        assertEquals("refused", a.store.members(gid).single().probe) // phone answered, app did not
+        assertEquals("mem=${a.store.members(gid).single()} now=${clock.get()}", "refused", a.store.members(gid).single().probe)
     }
 
     @Test fun adminAddressChangeFoundAgain() {
