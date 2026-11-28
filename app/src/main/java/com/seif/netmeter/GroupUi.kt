@@ -627,7 +627,7 @@ fun GroupDialogs() {
             icon = { Icon(Icons.Rounded.Groups, null, tint = Accent) },
             title = { Text(String.format(Lang.locale(), t("Join %s's group?"), inv.adminName)) },
             text = {
-                Text(String.format(Lang.locale(), t("Network: %s. %s and everyone in the group will see your name, when you installed the app, and your total data usage on this Wi-Fi only. Never your apps, never other networks, never mobile data. You can leave any time."), inv.ssid, inv.adminName) + "\n\n" + t("Your daily totals on this Wi-Fi from before you joined are shared too. If the admin removes the app or leaves, one of the first three people who joined takes over as admin and sees the same totals."))
+                Text(String.format(Lang.locale(), t("Network: %s. %s and everyone in the group will see your name, when you installed the app, and your total data usage on this Wi-Fi only, including usage from before you joined. Never your apps, never other networks, never mobile data. You can leave any time."), inv.ssid, inv.adminName) + "\n\n" + t("Your daily totals on this Wi-Fi from before you joined are shared too. If the admin removes the app or leaves, one of the first three people who joined takes over as admin and sees the same totals."))
             },
             confirmButton = { TextButton(onClick = { GroupUi.join(ctx, inv) }) { Text(t("Join")) } },
             dismissButton = { TextButton(onClick = { GroupUi.confirm = null }) { Text(t("Cancel")) } },
