@@ -61,6 +61,8 @@ import java.time.format.DateTimeFormatter
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
+fun gthread(f: () -> Unit) { thread { try { f() } catch (e: Throwable) { android.util.Log.e("NetMeter", "group op", e); GroupUi.busy = false; GroupUi.toast = t("Could not reach the other phone. If your router blocks devices from talking to each other (guest network or AP isolation), turn that off") } } }
+
 /* ----------------------------- helpers ----------------------------- */
 
 object GroupUi {
@@ -119,7 +121,7 @@ object GroupUi {
         if (ssid == null) { toast = t("Connect to a Wi-Fi first. Location permission is needed to read its name"); return }
         if (GroupManager.store.groups().any { it.role == "admin" && it.ssid == ssid }) { toast = t("You already run a group on this Wi-Fi"); return }
         busy = true
-        thread {
+        gthread {
             GroupManager.startServer(ctx)
             val g = GroupManager.engine.createGroup(ssid)
             GroupService.apply(ctx)
@@ -134,7 +136,7 @@ object GroupUi {
         GroupManager.init(ctx)
         val g = GroupManager.store.group(gid) ?: return
         if (GroupManager.env.ssid() != g.ssid) { toast = t("Connect to the group's Wi-Fi first"); return }
-        thread {
+        gthread {
             GroupManager.startServer(ctx)
             val inv = GroupManager.engine.newInvite(gid)
             if (inv == null) toast = t("Could not read this phone's Wi-Fi address") else invite = inv
@@ -143,7 +145,7 @@ object GroupUi {
 
     fun join(ctx: Context, inv: GInvite) {
         busy = true
-        thread {
+        gthread {
             GroupManager.startServer(ctx)
             val r = GroupManager.engine.join(inv)
             busy = false
@@ -160,7 +162,7 @@ object GroupUi {
     fun syncNow(ctx: Context, gid: String, memberId: String?) {
         GroupManager.init(ctx)
         busy = true
-        thread {
+        gthread {
             val g = GroupManager.store.group(gid)
             if (g?.role == "admin") {
                 val res = GroupManager.engine.adminSyncNow(gid, memberId)
@@ -177,7 +179,7 @@ object GroupUi {
     }
 
     fun leave(ctx: Context, gid: String) {
-        thread {
+        gthread {
             val r = GroupManager.engine.memberLeave(gid)
             toast = if (r == GRes.OK) t("You left the group") else t("You left. The admin will be told when you are back on the group's Wi-Fi")
             GroupBus.bump()
@@ -185,7 +187,7 @@ object GroupUi {
     }
 
     fun remove(ctx: Context, gid: String, mid: String) {
-        thread {
+        gthread {
             val r = GroupManager.engine.adminRemove(gid, mid)
             toast = if (r == GRes.OK) t("Member removed") else t("Removed. Their phone will be told when it is back on the network")
             GroupBus.bump()
@@ -193,7 +195,7 @@ object GroupUi {
     }
 
     fun closeGroup(ctx: Context, gid: String) {
-        thread { GroupManager.engine.adminCloseGroup(gid); GroupBus.bump() }
+        gthread { GroupManager.engine.adminCloseGroup(gid); GroupBus.bump() }
     }
 }
 
@@ -299,7 +301,7 @@ fun GroupTab(vm: MainVM) {
             text = { OutlinedTextField(v, { v = it.take(30) }, singleLine = true) },
             confirmButton = { TextButton(enabled = v.trim().isNotEmpty(), onClick = {
                 ctx.getSharedPreferences("nm", Context.MODE_PRIVATE).edit().putString("dev_name", v.trim()).apply(); editName = false; GroupBus.bump()
-                thread { GroupManager.store.groups().filter { it.role == "member" }.forEach { GroupManager.engine.memberReport(it.gid, false) } }
+                gthread { GroupManager.store.groups().filter { it.role == "member" }.forEach { GroupManager.engine.memberReport(it.gid, false) } }
             }) { Text(t("Save")) } },
             dismissButton = { TextButton(onClick = { editName = false }) { Text(t("Cancel")) } },
         )

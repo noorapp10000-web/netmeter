@@ -193,6 +193,6 @@ adb shell dumpsys notification --noredact | grep -A12 "pkg=$P" > out/c_notif.txt
 adb exec-out screencap -p > out/c_shade.png
 adb shell cmd statusbar expand-notifications; sleep 2; adb exec-out screencap -p > out/c_shade2.png
 adb logcat -d | grep -i "netmeter" | grep -iE "alarm|exception|error" | tail -20 > out/c_log.txt
-if [ ! -s out/b_battery.txt ] || [ "$(cat out/a_onb_after_picker.txt)" = "0" ] || [ ! -s out/f_speed_notif.txt ] || [ ! -s out/f_widget_dump.txt ] || [ ! -s out/f_limit_notif.txt ] || [ ! -s out/share_card.png ] || [ -s out/crash.txt ] || [ -s out/settings_crash.txt ] || [ -s out/a_crash.txt ] || [ ! -s out/pid.txt ]; then echo FAIL > out/verdict.txt; exit 1; fi
+if [ ! -s out/b_battery.txt ] || [ "$(cat out/a_onb_after_picker.txt)" = "0" ] || [ ! -s out/f_speed_notif.txt ] || [ ! -s out/f_widget_dump.txt ] || [ ! -s out/f_limit_notif.txt ] || [ ! -s out/share_card.png ] || [ -s out/crash.txt ] || [ -s out/settings_crash.txt ] || [ -s out/a_crash.txt ] || [ -s out/g_crash.txt ] || [ ! -s out/pid.txt ]; then echo FAIL > out/verdict.txt; exit 1; fi
 echo PASS > out/verdict.txt
 exit 0

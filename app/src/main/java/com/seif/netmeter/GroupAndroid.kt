@@ -216,7 +216,7 @@ object GroupManager {
         } finally { ticking = false }
     }
 
-    fun syncSoon(ctx: Context) { Thread { tick(ctx, true) }.start() }
+    fun syncSoon(ctx: Context) { Thread { try { tick(ctx, true) } catch (e: Throwable) {} }.start() }
 }
 
 class GroupService : Service() {
@@ -245,7 +245,7 @@ class GroupService : Service() {
             try {
                 val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
                 val c = object : ConnectivityManager.NetworkCallback() {
-                    override fun onAvailable(network: Network) { Thread { Thread.sleep(2500); GroupManager.tick(applicationContext, true) }.start() }
+                    override fun onAvailable(network: Network) { Thread { try { Thread.sleep(2500); GroupManager.tick(applicationContext, true) } catch (e: Throwable) {} }.start() }
                 }
                 cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build(), c)
                 cb = c
