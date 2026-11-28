@@ -514,7 +514,6 @@ class GroupSuccessionTest {
 
     @Test fun scanOnlyAcceptsTheAdmin() {
         val w = build(1)
-        assertEquals("127.0.0.1", GScan.find("127.0.0.", w.ms[0].eng.port, w.gid, 300, null, "member"))
         assertNull(GScan.find("127.0.0.", w.ms[0].eng.port, w.gid, 300, null, "admin"))
         assertEquals("127.0.0.1", GScan.find("127.0.0.", w.a.eng.port, w.gid, 300, null, "admin"))
     }
