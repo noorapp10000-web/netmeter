@@ -440,6 +440,32 @@ class GroupSuccessionTest {
         return if (took) GRes.TOOK_OVER else r
     }
 
+    @Test fun stoppedThenRestartedAdminIsNotReplaced() {
+        val w = build(2); val m1 = w.ms[0]
+        val port = w.a.eng.port
+        w.a.stop()
+        assertNotEquals(GRes.TOOK_OVER, fail(m1, w.gid, 15))           // 60 h stopped: still no takeover
+        w.a.server.start(port)                                          // app comes back
+        assertEquals(GRes.OK, m1.eng.memberReport(w.gid, false))
+        assertEquals(0, GX.o(m1.store.group(w.gid)!!).optInt("fails", 0))   // counters reset on contact
+        w.a.stop()
+        assertNotEquals(GRes.TOOK_OVER, fail(m1, w.gid, 15))           // another 60 h: the old streak does not carry over
+        assertEquals("member", m1.store.group(w.gid)!!.role)
+        assertEquals(1, GX.epoch(m1.store.group(w.gid)!!))
+    }
+
+    @Test fun disconnectedThenRejoinedMemberKeepsGroupAndHistory() {
+        val w = build(2); val m1 = w.ms[0]
+        m1.env.ssidNow = "CafeNet"                                      // member leaves the Wi-Fi for days
+        repeat(10) { clock.addAndGet(24 * 3_600_000L); assertNotEquals(GRes.OK, m1.eng.memberReport(w.gid, false)) }
+        assertEquals("member", m1.store.group(w.gid)!!.role)
+        m1.env.ssidNow = "HomeNet"; m1.env.daysByNet["HomeNet"] = listOf(GDay("2026-11-28", 1000L), GDay("2026-12-05", 77L))
+        assertEquals(GRes.OK, m1.eng.memberReport(w.gid, false))
+        assertEquals("active", w.a.store.member(w.gid, m1.env.self.id)!!.status)
+        assertEquals(1077L, w.a.store.days(w.gid, m1.env.self.id).sumOf { it.bytes })
+        assertEquals(1, GX.epoch(w.a.store.group(w.gid)!!))
+    }
+
     @Test fun adminDeletesAppFirstJoinerTakesOver() {
         val w = build(2); val (m1, m2) = w.ms
         w.a.stop()
