@@ -780,6 +780,8 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
 
     /** Last join attempt: this phone's address and the admin's, for the error message. */
     @Volatile var lastDiag: Pair<String?, String> = Pair(null, "")
+    @Volatile var lastErr: String = ""
+    private fun noteErr(e: Throwable) { lastErr = e.javaClass.simpleName + (e.message?.let { ": " + it.take(60) } ?: "") }
 
     private fun callRetry(host: String, p: Int, req: JSONObject, tries: Int = 3): JSONObject {
         var last: Throwable? = null
@@ -791,7 +793,7 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
 
     fun join(inv: GInvite): GRes {
         val me = env.self()
-        lastDiag = Pair(env.localHost(), inv.host)
+        lastDiag = Pair(env.localHost(), inv.host); lastErr = ""
         if (env.now() > inv.exp) return GRes.EXPIRED
         if (env.ssid() != inv.ssid) return GRes.NOT_ON_NETWORK
         if (store.group(inv.gid)?.role == "admin") return GRes.BAD_INVITE
@@ -804,10 +806,11 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
             .put("install", me.installTs).put("ts", ts).put("n", n).put("tid", GInvite.tid(inv.token)).put("proof", proof).put("port", port)
         var host = inv.host
         val resp: JSONObject = try { callRetry(host, inv.port, req) } catch (e: Throwable) {
+            noteErr(e)
             val g0 = GGroup(inv.gid, "member", inv.ssid, inv.adminId, inv.adminName, inv.host, inv.port, "", env.now(), env.now())
             val h2 = env.findHost(g0) ?: return classify(e)
             host = h2
-            try { callRetry(h2, inv.port, req, 2) } catch (e2: Throwable) { return classify(e2) }
+            try { callRetry(h2, inv.port, req, 2) } catch (e2: Throwable) { noteErr(e2); return classify(e2) }
         }
         val key = GCx.hmac(tk, "key|${me.id}")
         if (!resp.optBoolean("ok", true) && resp.has("err")) {

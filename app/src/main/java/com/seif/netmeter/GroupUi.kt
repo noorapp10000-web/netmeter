@@ -83,7 +83,7 @@ object GroupUi {
             val (me, other) = try { GroupManager.engine.lastDiag } catch (e: Throwable) { Pair(null, "") }
             val sub = { h: String? -> h?.substringBeforeLast('.', "") ?: "" }
             if (me != null && other.isNotEmpty() && sub(me) != sub(other)) String.format(Lang.locale(), t("The two phones are on different networks (%s and %s). Connect both to the same router, not an extender, guest network or a phone hotspot"), me, other)
-            else t("Could not reach the other phone. If your router blocks devices from talking to each other (guest network or AP isolation), turn that off") + (if (me != null && other.isNotEmpty()) "  [$me > $other]" else "")
+            else t("Could not reach the other phone. If your router blocks devices from talking to each other (guest network or AP isolation), turn that off") + (if (me != null && other.isNotEmpty()) "  [$me > $other] ${GroupManager.engine.lastErr}" else "")
         }
         GRes.REFUSED -> t("The other phone is on the network but the app is not running there")
         GRes.AUTH -> t("The invite could not be verified")
@@ -142,7 +142,12 @@ object GroupUi {
             GroupService.apply(ctx)
             val inv = GroupManager.engine.newInvite(g.gid)
             busy = false
-            if (inv == null) toast = t("Could not read this phone's Wi-Fi address") else invite = inv
+            if (inv == null) toast = t("Could not read this phone's Wi-Fi address") else {
+                // self-check: can this phone be reached on its own Wi-Fi address?
+                val reachable = try { GNet.socket().use { it.connect(java.net.InetSocketAddress(inv.host, inv.port), 1500) }; true } catch (e: Throwable) { false }
+                if (!reachable) toast = String.format(Lang.locale(), t("This phone cannot accept connections on its own Wi-Fi address (%s). Other phones will not be able to join. Check that you are on Wi-Fi, not a hotspot, and not behind a VPN"), inv.host)
+                invite = inv
+            }
             GroupBus.bump()
         }
     }
