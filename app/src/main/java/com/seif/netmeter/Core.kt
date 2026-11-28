@@ -37,6 +37,7 @@ class App : Application() {
         try { Scheduler.setup(this) } catch (e: Throwable) {}
         Notifs.schedule(this)
         SpeedService.apply(this)
+        GroupService.apply(this)
     }
 }
 
@@ -93,7 +94,7 @@ object Collector {
 
     /** Label of the Wi-Fi we're on right now ("wifi:NAME"), or null when Wi-Fi is not connected. */
     @Suppress("DEPRECATION")
-    private fun currentWifi(ctx: Context, p: android.content.SharedPreferences): String? {
+    fun currentWifi(ctx: Context, p: android.content.SharedPreferences): String? {
         val wm = ctx.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
         val info = try { wm.connectionInfo } catch (e: Throwable) { null } ?: return null
         if (info.networkId == -1) return null
@@ -212,6 +213,7 @@ class BootReceiver : BroadcastReceiver() {
         Scheduler.setup(context)
         Notifs.schedule(context)
         SpeedService.apply(context)
+        GroupService.apply(context)
         val pending = goAsync()
         thread {
             try { Collector.collect(context) } finally { pending.finish() }
