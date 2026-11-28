@@ -179,6 +179,12 @@ sealed class GEvent {
 
 enum class GRes { GROUP_EXISTS, OK, NOT_ON_NETWORK, TIMEOUT, REFUSED, AUTH, EXPIRED, BAD_INVITE, NO_GROUP, REVOKED, PROTOCOL, NO_ADDRESS, TOOK_OVER, SUPERSEDED }
 
+/** Socket factory hook: on Android it pins sockets to the Wi-Fi network even when mobile data is the default route. */
+object GNet {
+    @Volatile var factory: (() -> Socket)? = null
+    fun socket(): Socket = try { factory?.invoke() } catch (e: Throwable) { null } ?: Socket()
+}
+
 class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
     companion object {
         const val SKEW_MS = 10 * 60_000L
@@ -228,7 +234,7 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
     }
 
     private fun call(host: String, p: Int, req: JSONObject): JSONObject {
-        Socket().use { s ->
+        GNet.socket().use { s ->
             s.connect(InetSocketAddress(host, p), CONNECT_MS)
             s.soTimeout = IO_MS
             val o = DataOutputStream(s.getOutputStream()); val i = DataInputStream(s.getInputStream())
@@ -772,8 +778,20 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
 
     /* ---------------- member actions ---------------- */
 
+    /** Last join attempt: this phone's address and the admin's, for the error message. */
+    @Volatile var lastDiag: Pair<String?, String> = Pair(null, "")
+
+    private fun callRetry(host: String, p: Int, req: JSONObject, tries: Int = 3): JSONObject {
+        var last: Throwable? = null
+        repeat(tries) { i ->
+            try { return call(host, p, req) } catch (e: Throwable) { last = e; if (i < tries - 1) Thread.sleep(500) }
+        }
+        throw last ?: java.io.IOException("call")
+    }
+
     fun join(inv: GInvite): GRes {
         val me = env.self()
+        lastDiag = Pair(env.localHost(), inv.host)
         if (env.now() > inv.exp) return GRes.EXPIRED
         if (env.ssid() != inv.ssid) return GRes.NOT_ON_NETWORK
         if (store.group(inv.gid)?.role == "admin") return GRes.BAD_INVITE
@@ -785,11 +803,11 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         val req = JSONObject().put("t", "join").put("gid", inv.gid).put("mid", me.id).put("name", me.name)
             .put("install", me.installTs).put("ts", ts).put("n", n).put("tid", GInvite.tid(inv.token)).put("proof", proof).put("port", port)
         var host = inv.host
-        val resp: JSONObject = try { call(host, inv.port, req) } catch (e: Throwable) {
+        val resp: JSONObject = try { callRetry(host, inv.port, req) } catch (e: Throwable) {
             val g0 = GGroup(inv.gid, "member", inv.ssid, inv.adminId, inv.adminName, inv.host, inv.port, "", env.now(), env.now())
             val h2 = env.findHost(g0) ?: return classify(e)
             host = h2
-            try { call(h2, inv.port, req) } catch (e2: Throwable) { return classify(e2) }
+            try { callRetry(h2, inv.port, req, 2) } catch (e2: Throwable) { return classify(e2) }
         }
         val key = GCx.hmac(tk, "key|${me.id}")
         if (!resp.optBoolean("ok", true) && resp.has("err")) {
@@ -953,7 +971,7 @@ object GScan {
                 java.util.concurrent.Callable {
                     if (found.get() == null && host != skip) {
                         try {
-                            Socket().use { s ->
+                            GNet.socket().use { s ->
                                 s.connect(InetSocketAddress(host, port), timeoutMs)
                                 s.soTimeout = timeoutMs * 2
                                 val o = DataOutputStream(s.getOutputStream()); val i2 = DataInputStream(s.getInputStream())
@@ -986,7 +1004,7 @@ fun GScan.findGroup(prefix: String, port: Int, ssid: String, timeoutMs: Int = 40
             java.util.concurrent.Callable {
                 if (found.get() == null && host != skip) {
                     try {
-                        Socket().use { s ->
+                        GNet.socket().use { s ->
                             s.connect(InetSocketAddress(host, port), timeoutMs)
                             s.soTimeout = timeoutMs * 2
                             val o = DataOutputStream(s.getOutputStream()); val i2 = DataInputStream(s.getInputStream())

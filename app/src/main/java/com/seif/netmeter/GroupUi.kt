@@ -79,7 +79,12 @@ object GroupUi {
     fun resText(r: GRes): String = when (r) {
         GRes.OK -> t("Done")
         GRes.NOT_ON_NETWORK -> t("Connect both phones to the group's Wi-Fi first")
-        GRes.TIMEOUT -> t("Could not reach the other phone. If your router blocks devices from talking to each other (guest network or AP isolation), turn that off")
+        GRes.TIMEOUT -> {
+            val (me, other) = try { GroupManager.engine.lastDiag } catch (e: Throwable) { Pair(null, "") }
+            val sub = { h: String? -> h?.substringBeforeLast('.', "") ?: "" }
+            if (me != null && other.isNotEmpty() && sub(me) != sub(other)) String.format(Lang.locale(), t("The two phones are on different networks (%s and %s). Connect both to the same router, not an extender, guest network or a phone hotspot"), me, other)
+            else t("Could not reach the other phone. If your router blocks devices from talking to each other (guest network or AP isolation), turn that off") + (if (me != null && other.isNotEmpty()) "  [$me > $other]" else "")
+        }
         GRes.REFUSED -> t("The other phone is on the network but the app is not running there")
         GRes.AUTH -> t("The invite could not be verified")
         GRes.EXPIRED -> t("This invite expired. Ask for a new QR")

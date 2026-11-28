@@ -236,6 +236,11 @@ object GroupManager {
         if (inited) return
         appCtx = ctx.applicationContext
         store = GroupSql.get(appCtx); env = AndroidGEnv(appCtx); engine = GEngine(store, env)
+        GNet.factory = {
+            val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val wifi = cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true }
+            wifi?.socketFactory?.createSocket() ?: java.net.Socket()
+        }
         inited = true
     }
     @Synchronized fun startServer(ctx: Context) { init(ctx); if (engine.port == 0) server.start(PORT) }
