@@ -48,7 +48,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 
 @Composable
-fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askNotif: () -> Unit, askFine: () -> Unit, askLocation: () -> Unit) {
+fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askNotif: () -> Unit, askFine: () -> Unit, askLocation: () -> Unit, askBattery: () -> Unit) {
     val tab = vm.tab
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -74,7 +74,7 @@ fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askNotif: () -> Unit, 
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
             if (!vm.allGranted) {
-                Onboarding(vm, openUsageSettings, askFine, askNotif)
+                Onboarding(vm, openUsageSettings, askFine, askNotif, askBattery)
             } else {
                 when (tab) {
                     0 -> Overview(vm, askLocation, goNetworks = { vm.tab = 1 }, goApps = { vm.tab = 2 })
@@ -90,11 +90,12 @@ fun MainScreen(vm: MainVM, openUsageSettings: () -> Unit, askNotif: () -> Unit, 
 private class Step(val icon: ImageVector, val title: String, val why: String, val button: String, val done: Boolean, val act: () -> Unit)
 
 @Composable
-fun Onboarding(vm: MainVM, askUsage: () -> Unit, askFine: () -> Unit, askNotif: () -> Unit) {
+fun Onboarding(vm: MainVM, askUsage: () -> Unit, askFine: () -> Unit, askNotif: () -> Unit, askBattery: () -> Unit) {
     val steps = listOf(
         Step(Icons.Rounded.DataUsage, t("Usage access"), t("Lets NetMeter read how much data every app and network uses. Without it nothing can be counted."), t("Allow usage access"), vm.usageAccess, askUsage),
         Step(Icons.Rounded.Wifi, t("Location (for Wi-Fi names)"), t("Android hides Wi-Fi names unless location is allowed. Needed to show each Wi-Fi by name."), t("Allow location"), vm.location, askFine),
         Step(Icons.Rounded.Notifications, t("Notifications"), t("Needed for the daily total at midnight and your data-limit alerts."), t("Allow notifications"), vm.notif, askNotif),
+        Step(Icons.Rounded.BatteryChargingFull, t("Battery: unrestricted"), t("Stops the phone from putting NetMeter to sleep, so counting, the live speed and the widget keep working in the background."), t("Allow background running"), vm.battery, askBattery),
     )
     val cur = steps.indexOfFirst { !it.done }.coerceAtLeast(0)
     val inf = androidx.compose.animation.core.rememberInfiniteTransition(label = "o")
@@ -107,11 +108,11 @@ fun Onboarding(vm: MainVM, askUsage: () -> Unit, askFine: () -> Unit, askNotif: 
             Text(t("Let's get you set up"), style = MaterialTheme.typography.headlineMedium, color = Color.White)
             Spacer(Modifier.height(6.dp))
             Text(
-                t("NetMeter needs these 3 permissions to work. The app unlocks when all are on."),
+                t("NetMeter needs these 4 permissions to work. The app unlocks when all are on."),
                 style = MaterialTheme.typography.bodyLarge, color = Color(0xFFB4BED8),
             )
             Spacer(Modifier.height(10.dp))
-            Text(String.format(Lang.locale(), t("Step %d of %d"), cur + 1, 3), style = MaterialTheme.typography.labelLarge, color = Accent)
+            Text(String.format(Lang.locale(), t("Step %d of %d"), cur + 1, 4), style = MaterialTheme.typography.labelLarge, color = Accent)
             Spacer(Modifier.height(14.dp))
             steps.forEachIndexed { i, st ->
                 val active = i == cur

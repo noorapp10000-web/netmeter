@@ -51,14 +51,112 @@ class NmWidget : AppWidgetProvider() {
                 )
                 for (id in ids) {
                     val rv = RemoteViews(ctx.packageName, R.layout.widget)
-                    rv.setTextViewText(R.id.w_title, "NetMeter  -  " + t("Today"))
-                    rv.setTextViewText(R.id.w_total, Fmt.bytes(d.wifi + d.mobile))
-                    rv.setTextViewText(R.id.w_sub, "Wi-Fi " + Fmt.bytes(d.wifi) + "   " + t("Mobile") + " " + Fmt.bytes(d.mobile))
+                    rv.setImageViewBitmap(R.id.w_img, drawWidget(d.wifi, d.mobile))
                     rv.setOnClickPendingIntent(R.id.w_root, open)
                     mgr.updateAppWidget(id, rv)
                 }
             } catch (e: Throwable) { android.util.Log.e("NetMeter", "widget", e) }
         }
+
+        fun drawWidget(wifi: Long, mobile: Long): Bitmap {
+            val W = 960; val H = 480
+            val bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            val rtl = Lang.rtl
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            val full = RectF(0f, 0f, W.toFloat(), H.toFloat())
+            val path = android.graphics.Path().apply { addRoundRect(full, 72f, 72f, android.graphics.Path.Direction.CW) }
+            c.save(); c.clipPath(path)
+            p.shader = LinearGradient(0f, 0f, W * 0.4f, H.toFloat(), intArrayOf(0xFF0E1530.toInt(), 0xFF1B2558.toInt()), null, Shader.TileMode.CLAMP)
+            c.drawRect(full, p)
+            p.shader = android.graphics.RadialGradient(if (rtl) 40f else W - 40f, -20f, 460f, intArrayOf(0x886C8CFF.toInt(), 0x00000000), null, Shader.TileMode.CLAMP)
+            c.drawRect(full, p)
+            p.shader = android.graphics.RadialGradient(if (rtl) W - 60f else 60f, H + 40f, 340f, intArrayOf(0x302DD4BF, 0x00000000), null, Shader.TileMode.CLAMP)
+            c.drawRect(full, p)
+            p.shader = null
+            c.restore()
+            p.style = Paint.Style.STROKE; p.strokeWidth = 3f; p.color = 0x30FFFFFF
+            c.drawRoundRect(RectF(1.5f, 1.5f, W - 1.5f, H - 1.5f), 71f, 71f, p)
+            p.style = Paint.Style.FILL
+            fun X(x: Float) = if (rtl) W - x else x
+            fun text(s: String, x: Float, y: Float, size: Float, color: Int, bold: Boolean, leftSide: Boolean) {
+                p.textSize = size; p.color = color
+                p.typeface = Typeface.create(Typeface.DEFAULT, if (bold) Typeface.BOLD else Typeface.NORMAL)
+                p.textAlign = if (leftSide != rtl) Paint.Align.LEFT else Paint.Align.RIGHT
+                c.drawText(s, X(x), y, p)
+            }
+            // logo ring
+            val lx = X(84f); val ly = 84f
+            p.style = Paint.Style.STROKE; p.strokeWidth = 11f; p.strokeCap = Paint.Cap.ROUND
+            p.color = 0xFF6C8CFF.toInt(); c.drawArc(RectF(lx - 26, ly - 26, lx + 26, ly + 26), 120f, 200f, false, p)
+            p.color = 0xFF2DD4BF.toInt(); c.drawArc(RectF(lx - 26, ly - 26, lx + 26, ly + 26), 320f, 120f, false, p)
+            p.style = Paint.Style.FILL
+            p.color = Color_WHITE
+            val ar = android.graphics.Path().apply { moveTo(lx - 11, ly - 2); lineTo(lx + 11, ly - 2); lineTo(lx, ly + 12); close() }
+            c.drawPath(ar, p); c.drawRect(lx - 4f, ly - 14f, lx + 4f, ly - 1f, p)
+            text("NetMeter", 130f, 96f, 40f, 0xFFEAEFFB.toInt(), true, true)
+            // today pill
+            val label = t("Today")
+            p.textSize = 30f; p.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            val tw = p.measureText(label)
+            val pr = if (rtl) RectF(56f, 50f, 56f + tw + 52f, 118f) else RectF(W - 56f - tw - 52f, 50f, W - 56f, 118f)
+            p.color = 0x26FFFFFF; c.drawRoundRect(pr, 34f, 34f, p)
+            p.color = 0xFFC9D2EE.toInt(); p.textAlign = Paint.Align.CENTER; c.drawText(label, pr.centerX(), 94f, p)
+            // hero number
+            val (num, unit) = Fmt.split(wifi + mobile)
+            p.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); p.textSize = 150f
+            val nw = p.measureText(num)
+            p.color = Color_WHITE; p.textAlign = if (rtl) Paint.Align.RIGHT else Paint.Align.LEFT
+            c.drawText(num, X(56f), 268f, p)
+            p.textSize = 56f; p.color = 0xFF9DB1FF.toInt()
+            c.drawText(unit, X(56f + nw + 18f), 268f, p)
+            // split bar
+            val bx0 = 56f; val bx1 = W - 56f; val by0 = 318f; val by1 = 346f
+            p.color = 0x22FFFFFF
+            c.drawRoundRect(RectF(bx0, by0, bx1, by1), 14f, 14f, p)
+            val tot = (wifi + mobile).toFloat()
+            if (tot > 0f) {
+                val span = bx1 - bx0
+                var wf = (wifi / tot) * span; var mf = span - wf
+                val minSeg = 28f
+                if (wifi > 0 && wf < minSeg) { wf = minSeg; mf = span - wf }
+                if (mobile > 0 && mf < minSeg) { mf = minSeg; wf = span - mf }
+                val gap = if (wifi > 0 && mobile > 0) 5f else 0f
+                if (wifi > 0) {
+                    val l = if (rtl) bx1 - wf else bx0; val r = if (rtl) bx1 else bx0 + wf - gap
+                    p.color = 0xFF2DD4BF.toInt(); c.drawRoundRect(RectF(l, by0, r, by1), 14f, 14f, p)
+                }
+                if (mobile > 0) {
+                    val l = if (rtl) bx0 else bx1 - mf + gap; val r = if (rtl) bx0 + mf - gap else bx1
+                    p.color = 0xFFFFA24C.toInt(); c.drawRoundRect(RectF(l, by0, r, by1), 14f, 14f, p)
+                }
+            }
+            // legend
+            fun legend(color: Int, name: String, value: String, leftSide: Boolean) {
+                val x0 = if (leftSide) 64f else W - 64f
+                p.color = color
+                c.drawCircle(if (leftSide != rtl) x0 else (W - x0), 414f, 11f, p)
+                val tx = if (leftSide) 92f else W - 92f
+                // name muted, value bold
+                p.textSize = 32f
+                p.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+                val nmw = p.measureText(name + "  ")
+                p.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                val vw = p.measureText(value)
+                val startLtr = if (leftSide) tx else tx - nmw - vw
+                val sx = if (rtl) W - startLtr else startLtr
+                p.textAlign = if (rtl) Paint.Align.RIGHT else Paint.Align.LEFT
+                p.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL); p.color = 0xFF9AA6C4.toInt()
+                c.drawText(name, sx, 424f, p)
+                p.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); p.color = 0xFFEAEFFB.toInt()
+                c.drawText(value, if (rtl) sx - (nmw) else sx + nmw, 424f, p)
+            }
+            legend(0xFF2DD4BF.toInt(), "Wi-Fi", Fmt.bytes(wifi), true)
+            legend(0xFFFFA24C.toInt(), t("Mobile"), Fmt.bytes(mobile), false)
+            return bmp
+        }
+
+        private const val Color_WHITE = -1
 
         fun requestPin(ctx: Context): Boolean {
             return try {

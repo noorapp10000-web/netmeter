@@ -23,6 +23,19 @@ adb shell am force-stop $P
 adb shell pm grant $P android.permission.POST_NOTIFICATIONS
 adb shell pm grant $P android.permission.ACCESS_FINE_LOCATION
 adb shell appops set $P GET_USAGE_STATS allow
+tapt() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; XY=$(adb exec-out cat /sdcard/u.xml | python3 -c "
+import sys,re
+x=sys.stdin.read()
+m=re.search(r'text=\"$1\"[^>]*bounds=\"\[(\\d+),(\\d+)\]\[(\\d+),(\\d+)\]',x)
+print((int(m.group(1))+int(m.group(3)))//2,(int(m.group(2))+int(m.group(4)))//2) if m else print('')"); if [ -n "$XY" ]; then adb shell input tap $XY; sleep 2; return 0; fi; return 1; }
+# Phase B0: 3 perms granted, battery not yet: onboarding must show the 4th step
+adb shell am start -n $P/.MainActivity; sleep 9
+adb exec-out screencap -p > out/b0_onb_battery.png
+tapt "Allow background running"; sleep 3
+adb exec-out screencap -p > out/b0_battery_dialog.png
+tapt "Allow"; sleep 3
+adb shell dumpsys deviceidle whitelist | grep $P > out/b_battery.txt
+adb shell am force-stop $P
 adb logcat -c
 adb shell am start -n $P/.MainActivity
 sleep 1; adb exec-out screencap -p > out/s0_splash_a.png
@@ -147,6 +160,6 @@ adb shell dumpsys notification --noredact | grep -A12 "pkg=$P" > out/c_notif.txt
 adb exec-out screencap -p > out/c_shade.png
 adb shell cmd statusbar expand-notifications; sleep 2; adb exec-out screencap -p > out/c_shade2.png
 adb logcat -d | grep -i "netmeter" | grep -iE "alarm|exception|error" | tail -20 > out/c_log.txt
-if [ ! -s out/f_speed_notif.txt ] || [ ! -s out/f_widget_dump.txt ] || [ ! -s out/f_limit_notif.txt ] || [ ! -s out/share_card.png ] || [ -s out/crash.txt ] || [ -s out/settings_crash.txt ] || [ -s out/a_crash.txt ] || [ ! -s out/pid.txt ]; then echo FAIL > out/verdict.txt; exit 1; fi
+if [ ! -s out/b_battery.txt ] || [ ! -s out/f_speed_notif.txt ] || [ ! -s out/f_widget_dump.txt ] || [ ! -s out/f_limit_notif.txt ] || [ ! -s out/share_card.png ] || [ -s out/crash.txt ] || [ -s out/settings_crash.txt ] || [ -s out/a_crash.txt ] || [ ! -s out/pid.txt ]; then echo FAIL > out/verdict.txt; exit 1; fi
 echo PASS > out/verdict.txt
 exit 0

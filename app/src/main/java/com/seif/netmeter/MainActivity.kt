@@ -55,7 +55,8 @@ class MainVM(app: Application) : AndroidViewModel(app) {
     var location by mutableStateOf(Perm.hasLocation(app))
     var bgLocation by mutableStateOf(Perm.hasBgLocation(app))
     var notif by mutableStateOf(Perm.hasNotif(app))
-    val allGranted get() = usageAccess && location && notif
+    var battery by mutableStateOf(Perm.hasBattery(app))
+    val allGranted get() = usageAccess && location && notif && battery
 
     fun refreshPerms() {
         val a = getApplication<Application>()
@@ -63,6 +64,7 @@ class MainVM(app: Application) : AndroidViewModel(app) {
         location = Perm.hasLocation(a)
         bgLocation = Perm.hasBgLocation(a)
         notif = Perm.hasNotif(a)
+        battery = Perm.hasBattery(a)
     }
 
     fun reload(collect: Boolean) {
@@ -152,6 +154,10 @@ fun Root() {
         openUsageSettings = {
             val i = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:" + ctx.packageName))
             try { ctx.startActivity(i) } catch (e: Throwable) { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+        },
+        askBattery = {
+            try { ctx.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + ctx.packageName))) }
+            catch (e: Throwable) { try { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } catch (e2: Throwable) { openAppSettings(ctx) } }
         },
         askNotif = { if (android.os.Build.VERSION.SDK_INT >= 33) notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) },
         askFine = { fineLauncher.launch(android.Manifest.permission.ACCESS_FINE_LOCATION) },
