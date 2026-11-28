@@ -134,6 +134,41 @@ class AndroidGEnv(private val ctx: Context) : GEnv {
         return GScan.find(prefix, g.adminPort, g.gid, 350, me)
     }
     override fun event(e: GEvent) = GroupNotify.handle(ctx, e)
+
+    /** Hidden successor copy: AES-GCM with a key that lives in the Android Keystore (cannot be exported). If a weak phone's keystore fails, an app-private random key is used instead. */
+    private fun vaultKey(): javax.crypto.SecretKey? = try {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore"); ks.load(null)
+        (ks.getKey("nm_vault_v1", null) as? javax.crypto.SecretKey) ?: run {
+            val kg = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            kg.init(android.security.keystore.KeyGenParameterSpec.Builder("nm_vault_v1", android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build())
+            kg.generateKey()
+        }
+    } catch (e: Throwable) { null }
+    private fun softKey(): javax.crypto.SecretKey {
+        var k = p.getString("vault_soft", null)
+        if (k == null) { k = GCx.b64(GCx.rand(32)); p.edit().putString("vault_soft", k).apply() }
+        return javax.crypto.spec.SecretKeySpec(GCx.unb64(k), "AES")
+    }
+    override fun vaultSeal(b: ByteArray): ByteArray {
+        val hw = vaultKey()
+        try {
+            if (hw != null) {
+                val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding"); c.init(javax.crypto.Cipher.ENCRYPT_MODE, hw)
+                return byteArrayOf(1) + c.iv + c.doFinal(b)
+            }
+        } catch (e: Throwable) { android.util.Log.e("NetMeter", "vault hw seal", e) }
+        val iv = GCx.rand(12)
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding"); c.init(javax.crypto.Cipher.ENCRYPT_MODE, softKey(), javax.crypto.spec.GCMParameterSpec(128, iv))
+        return byteArrayOf(2) + iv + c.doFinal(b)
+    }
+    override fun vaultOpen(b: ByteArray): ByteArray? = try {
+        val iv = b.copyOfRange(1, 13); val ct = b.copyOfRange(13, b.size)
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        if (b[0].toInt() == 1) c.init(javax.crypto.Cipher.DECRYPT_MODE, vaultKey() ?: return null, javax.crypto.spec.GCMParameterSpec(128, iv))
+        else c.init(javax.crypto.Cipher.DECRYPT_MODE, softKey(), javax.crypto.spec.GCMParameterSpec(128, iv))
+        c.doFinal(ct)
+    } catch (e: Throwable) { null }
 }
 
 /* ------------------------- notifications ------------------------- */
@@ -165,7 +200,7 @@ object GroupNotify {
                     GroupManager.syncSoon(ctx)
                 } else post(ctx, t("Sync now"), String.format(Lang.locale(), t("%s pressed Sync now"), e.fromName))
             }
-            is GEvent.AdminChanged -> if (e.me) post(ctx, t("You are now the admin"), t("The previous admin was unreachable, so you took over. Members are being told."))
+            is GEvent.AdminChanged -> if (e.me) post(ctx, t("You are now the admin"), t("The previous admin removed the app or left, so you took over with all the group data. Members are being told."))
                 else post(ctx, t("Admin changed"), String.format(Lang.locale(), t("%s is now the admin of your group."), e.adminName))
             is GEvent.Superseded -> post(ctx, t("Admin changed"), String.format(Lang.locale(), t("%s took over as admin of your group, so you are no longer the admin."), e.adminName))
             is GEvent.Reported -> {}
@@ -209,7 +244,7 @@ object GroupManager {
                 if (ssid == null || ssid != g.ssid) continue
                 try {
                     when (g.role) {
-                        "member" -> if (force || g.pendingReport || now - g.lastSyncTs > 15 * 60_000L) { Collector.collect(appCtx); engine.memberReport(g.gid, false) }
+                        "member" -> if (force || g.pendingReport || now - g.lastSyncTs > 90_000L) { Collector.collect(appCtx); engine.memberReport(g.gid, false) }
                         "left" -> engine.retryLeave(g.gid)
                         "admin" -> engine.adminProbe(g.gid)
                     }
@@ -256,7 +291,7 @@ class GroupService : Service() {
             Thread {
                 while (run) {
                     try { GroupManager.tick(applicationContext) } catch (e: Throwable) {}
-                    try { Thread.sleep(60_000) } catch (e: InterruptedException) { break }
+                    try { Thread.sleep(30_000) } catch (e: InterruptedException) { break }
                     if (!GroupManager.hasGroups(applicationContext)) { stopSelf(); break }
                 }
             }.also { it.isDaemon = true }.start()

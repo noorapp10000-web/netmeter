@@ -196,12 +196,31 @@ object GroupUi {
         }
     }
 
+    fun handOver(ctx: Context, gid: String) {
+        busy = true
+        gthread {
+            val r = GroupManager.engine.adminLeave(gid)
+            toast = if (r == GRes.OK) t("Handed over. You left the group") else t("Could not hand over. Be on the group's Wi-Fi with a backup admin online, or close the group instead")
+            busy = false
+            GroupBus.bump()
+        }
+    }
+
     fun closeGroup(ctx: Context, gid: String) {
         gthread { GroupManager.engine.adminCloseGroup(gid); GroupBus.bump() }
     }
 }
 
 /* ----------------------------- name screen ----------------------------- */
+
+/** Text fields with a clearly different background, so the typed text is easy to read on both themes. */
+@Composable
+fun nameFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = Color(0xFF26315A), unfocusedContainerColor = Color(0xFF1B2342),
+    focusedTextColor = Color.White, unfocusedTextColor = Color.White, cursorColor = Color.White,
+    focusedBorderColor = Accent, unfocusedBorderColor = Color(0xFF5A6A9E),
+    focusedLabelColor = Color(0xFFB4BED8), unfocusedLabelColor = Color(0xFF9AA6C4),
+)
 
 @Composable
 fun NameScreen(onDone: () -> Unit) {
@@ -220,7 +239,7 @@ fun NameScreen(onDone: () -> Unit) {
             Spacer(Modifier.height(22.dp))
             OutlinedTextField(
                 value = name, onValueChange = { name = it.take(30) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                label = { Text(t("Your name")) }, shape = RoundedCornerShape(16.dp),
+                label = { Text(t("Your name")) }, shape = RoundedCornerShape(16.dp), colors = nameFieldColors(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             )
             Spacer(Modifier.weight(1f))
@@ -300,7 +319,7 @@ fun GroupTab(vm: MainVM) {
         AlertDialog(
             onDismissRequest = { editName = false },
             title = { Text(t("Your name")) },
-            text = { OutlinedTextField(v, { v = it.take(30) }, singleLine = true) },
+            text = { OutlinedTextField(v, { v = it.take(30) }, singleLine = true, colors = nameFieldColors(), shape = RoundedCornerShape(14.dp)) },
             confirmButton = { TextButton(enabled = v.trim().isNotEmpty(), onClick = {
                 ctx.getSharedPreferences("nm", Context.MODE_PRIVATE).edit().putString("dev_name", v.trim()).apply(); editName = false; GroupBus.bump()
                 gthread { GroupManager.store.groups().filter { it.role == "member" }.forEach { GroupManager.engine.memberReport(it.gid, false) } }
@@ -329,7 +348,7 @@ private fun AdminCard(g: GGroup, ssidNow: String?, tick: Int) {
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text(g.ssid, style = MaterialTheme.typography.titleMedium)
-                Text(t("You are the admin") + "  -  " + String.format(Lang.locale(), t("%d members"), members.count { it.status == "active" }), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t("You are the admin") + "  -  " + String.format(Lang.locale(), t("%d members"), members.count { it.status == "active" } + 1), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             StatusPill(if (onNet) t("On this Wi-Fi") else t("Away"), if (onNet) WifiColor else MobileColor)
         }
@@ -338,6 +357,11 @@ private fun AdminCard(g: GGroup, ssidNow: String?, tick: Int) {
             Button(onClick = { GroupUi.newInvite(ctx, g.gid) }, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) { Text(t("Invite")) }
             OutlinedButton(onClick = { GroupUi.syncNow(ctx, g.gid, null) }, shape = RoundedCornerShape(14.dp), modifier = Modifier.weight(1f)) { Text(t("Sync now")) }
         }
+        run {
+            val me = GroupManager.env.self()
+            val selfM = GMember(g.gid, me.id, me.name, me.installTs, g.createdTs, "active", System.currentTimeMillis(), System.currentTimeMillis(), "", 0, "")
+            Spacer(Modifier.height(12.dp)); MemberRow(g, selfM, tick, isSelf = true)
+        }
         if (members.isEmpty()) {
             Spacer(Modifier.height(12.dp))
             Text(t("No members yet. Tap Invite and let them scan the QR."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -345,6 +369,14 @@ private fun AdminCard(g: GGroup, ssidNow: String?, tick: Int) {
         members.forEach { m -> Spacer(Modifier.height(12.dp)); MemberRow(g, m, tick) }
         Spacer(Modifier.height(6.dp))
         var closing by remember { mutableStateOf(false) }
+        var handing by remember { mutableStateOf(false) }
+        if (members.any { it.status == "active" }) TextButton(onClick = { handing = true }) { Text(t("Hand over and leave")) }
+        if (handing) AlertDialog(
+            onDismissRequest = { handing = false },
+            title = { Text(t("Hand over to the next admin?")) }, text = { Text(t("The first backup admin becomes the admin with all the group data. You leave the group.")) },
+            confirmButton = { TextButton(onClick = { handing = false; GroupUi.handOver(ctx, g.gid) }) { Text(t("Hand over and leave")) } },
+            dismissButton = { TextButton(onClick = { handing = false }) { Text(t("Cancel")) } },
+        )
         TextButton(onClick = { closing = true }) { Text(t("Close group"), color = Color(0xFFFF6B6B)) }
         if (closing) AlertDialog(
             onDismissRequest = { closing = false },
@@ -356,10 +388,10 @@ private fun AdminCard(g: GGroup, ssidNow: String?, tick: Int) {
 }
 
 @Composable
-private fun MemberRow(g: GGroup, m: GMember, tick: Int) {
+private fun MemberRow(g: GGroup, m: GMember, tick: Int, isSelf: Boolean = false) {
     val ctx = LocalContext.current
     var open by remember { mutableStateOf(false) }
-    val days = remember(tick, open) { GroupManager.store.days(g.gid, m.id) }
+    val days = remember(tick, open) { if (isSelf) GroupManager.env.days(g.ssid, 0L) else GroupManager.store.days(g.gid, m.id) }
     val stats = remember(days) { GStats.compute(days, LocalDate.now()) }
     val now = System.currentTimeMillis()
     val (label, color) = when {
@@ -377,7 +409,7 @@ private fun MemberRow(g: GGroup, m: GMember, tick: Int) {
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(m.name, style = MaterialTheme.typography.titleMedium)
-                Text(t("Last update") + ": " + GroupUi.ago(m.lastReportTs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (isSelf) t("You (admin)") else t("Last update") + ": " + GroupUi.ago(m.lastReportTs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(Fmt.bytes(stats.today), style = MaterialTheme.typography.titleMedium)
@@ -410,8 +442,8 @@ private fun MemberRow(g: GGroup, m: GMember, tick: Int) {
             if (m.status != "active") StatLine(if (m.status == "left") t("Left") else t("Removed"), GroupUi.dateOf(m.leftTs))
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (m.status == "active") OutlinedButton(onClick = { GroupUi.syncNow(ctx, g.gid, m.id) }, shape = RoundedCornerShape(12.dp)) { Text(t("Sync now")) }
-                if (m.status == "active") TextButton(onClick = { GroupUi.confirmRemove = g.gid to m.id }) { Text(t("Remove"), color = Color(0xFFFF6B6B)) }
+                if (m.status == "active" && !isSelf) OutlinedButton(onClick = { GroupUi.syncNow(ctx, g.gid, m.id) }, shape = RoundedCornerShape(12.dp)) { Text(t("Sync now")) }
+                if (m.status == "active" && !isSelf) TextButton(onClick = { GroupUi.confirmRemove = g.gid to m.id }) { Text(t("Remove"), color = Color(0xFFFF6B6B)) }
             }
         }
     }
@@ -443,7 +475,7 @@ private fun MemberCard(g: GGroup, ssidNow: String?) {
         StatLine(t("Last sync"), GroupUi.ago(g.lastSyncTs))
         val rk = GX.o(g).optInt("rank", 0)
         if (rk in 1..GEngine.MAX_SUCC) {
-            Text(String.format(Lang.locale(), t("You are backup admin #%d. If the admin is unreachable for over a day, you take over."), rk), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(String.format(Lang.locale(), t("You are backup admin #%d. If the admin removes the app or leaves, you take over automatically. You hold a hidden, encrypted copy of the group data that you cannot see."), rk), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(6.dp))
         }
         if (g.lastError.isNotEmpty() && (g.pendingReport || g.lastError == "rejoin")) {
@@ -515,7 +547,7 @@ fun GroupDialogs() {
         AlertDialog(
             onDismissRequest = { GroupUi.pasting = false },
             title = { Text(t("Paste invite code")) },
-            text = { OutlinedTextField(v, { v = it }, modifier = Modifier.fillMaxWidth(), maxLines = 4) },
+            text = { OutlinedTextField(v, { v = it }, modifier = Modifier.fillMaxWidth(), maxLines = 4, colors = nameFieldColors(), shape = RoundedCornerShape(14.dp)) },
             confirmButton = { TextButton(onClick = {
                 val inv = GInvite.decode(v)
                 if (inv == null) GroupUi.toast = t("This is not a NetMeter invite") else { GroupUi.pasting = false; GroupUi.confirm = inv }
@@ -529,7 +561,7 @@ fun GroupDialogs() {
             icon = { Icon(Icons.Rounded.Groups, null, tint = Accent) },
             title = { Text(String.format(Lang.locale(), t("Join %s's group?"), inv.adminName)) },
             text = {
-                Text(String.format(Lang.locale(), t("Network: %s. %s will see your name, when you installed the app, and your total data usage on this Wi-Fi only. Never your apps, never other networks, never mobile data. You can leave any time."), inv.ssid, inv.adminName) + "\n\n" + t("If the admin disappears for over a day, one of the first three people who joined takes over as admin and then sees the same totals."))
+                Text(String.format(Lang.locale(), t("Network: %s. %s will see your name, when you installed the app, and your total data usage on this Wi-Fi only. Never your apps, never other networks, never mobile data. You can leave any time."), inv.ssid, inv.adminName) + "\n\n" + t("Your daily totals on this Wi-Fi from before you joined are shared too. If the admin removes the app or leaves, one of the first three people who joined takes over as admin and sees the same totals."))
             },
             confirmButton = { TextButton(onClick = { GroupUi.join(ctx, inv) }) { Text(t("Join")) } },
             dismissButton = { TextButton(onClick = { GroupUi.confirm = null }) { Text(t("Cancel")) } },

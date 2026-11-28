@@ -22,7 +22,11 @@ class TEnv(val self: GSelf, var clockOffset: Long = 0L, val shared: AtomicLong) 
     override fun self() = self
     override fun ssid() = ssidNow
     override fun localHost() = host
-    override fun days(ssid: String, sinceTs: Long): List<GDay> { askedSsids.add(ssid); return daysByNet[ssid] ?: emptyList() }
+    @Volatile var lastSince = -1L
+    override fun days(ssid: String, sinceTs: Long): List<GDay> { askedSsids.add(ssid); lastSince = sinceTs; return daysByNet[ssid] ?: emptyList() }
+    private val vk = GCx.rand(32)
+    override fun vaultSeal(b: ByteArray): ByteArray { val (iv, ct) = GCx.seal(vk, "v", b); return (iv + "." + ct).toByteArray() }
+    override fun vaultOpen(b: ByteArray): ByteArray? { val p = String(b).split("."); return GCx.open(vk, "v", p[0], p[1]) }
     override fun findHost(g: GGroup) = found
     override fun event(e: GEvent) { events.add(e) }
 }
@@ -66,6 +70,7 @@ class GroupTest {
         val today = LocalDate.of(2026, 11, 28)
         m.env.daysByNet["HomeNet"] = listOf(GDay("2026-11-28", 500), GDay("2026-11-27", 300), GDay("2026-11-20", 100), GDay("2026-10-31", 50))
         assertEquals(GRes.OK, m.eng.memberReport(gid, false))
+        assertEquals(0L, m.env.lastSince)             // whole history, also from before joining
         val days = a.store.days(gid, mem.id)
         assertEquals(4, days.size)
         val st = GStats.compute(days, today)
@@ -376,6 +381,7 @@ class GroupSuccessionTest {
             ms.add(m)
         }
         repeat(2) { for (m in ms) assertEquals(GRes.OK, m.eng.memberReport(g.gid, false)) }
+        a.eng.pushVaults(g.gid, true)
         return World(a, ms, g.gid)
     }
 
@@ -388,12 +394,13 @@ class GroupSuccessionTest {
     @Test fun adminDeletesAppFirstJoinerTakesOver() {
         val w = build(2); val (m1, m2) = w.ms
         w.a.stop()
-        assertNotEquals(GRes.TOOK_OVER, fail(m1, w.gid, 5))          // 20 h and 5 failures: not yet
+        assertNotEquals(GRes.TOOK_OVER, fail(m1, w.gid, 18))         // 68 h of refusals: not yet
         assertEquals("member", m1.store.group(w.gid)!!.role)
-        assertEquals(GRes.TOOK_OVER, fail(m1, w.gid, 2))               // 28 h and 7 failures
+        assertEquals(GRes.TOOK_OVER, fail(m1, w.gid, 2))               // 76 h
         val g1 = m1.store.group(w.gid)!!
         assertEquals("admin", g1.role); assertEquals(2, GX.epoch(g1)); assertEquals(m1.env.self.id, g1.adminId)
-        assertEquals(listOf(m2.env.self.id), m1.store.members(w.gid).map { it.id })
+        assertEquals(listOf(m2.env.self.id), m1.store.members(w.gid).filter { it.status == "active" }.map { it.id })
+        assertEquals("left", m1.store.member(w.gid, w.a.env.self.id)!!.status)   // old admin stays listed with history
         val g2 = m2.store.group(w.gid)!!
         assertEquals("member", g2.role); assertEquals(m1.env.self.id, g2.adminId); assertEquals(2, GX.epoch(g2))
         assertEquals("ok", m1.store.member(w.gid, m2.env.self.id)!!.probe)
@@ -409,16 +416,16 @@ class GroupSuccessionTest {
     @Test fun secondJoinerWaitsLongerAndTakesOverIfFirstIsGone() {
         val w = build(2); val m2 = w.ms[1]
         w.a.stop(); w.ms[0].stop()
-        assertNotEquals(GRes.TOOK_OVER, fail(m2, w.gid, 9))            // 32 h
+        assertNotEquals(GRes.TOOK_OVER, fail(m2, w.gid, 21))           // 80 h
         assertEquals("member", m2.store.group(w.gid)!!.role)
-        assertEquals(GRes.TOOK_OVER, fail(m2, w.gid, 1))               // 36 h
+        assertEquals(GRes.TOOK_OVER, fail(m2, w.gid, 1))               // 84 h
         assertEquals("admin", m2.store.group(w.gid)!!.role)
     }
 
     @Test fun oldAdminComesBackAndStepsDown() {
         val w = build(2)
         w.a.stop()
-        assertEquals(GRes.TOOK_OVER, fail(w.ms[0], w.gid, 8))
+        assertEquals(GRes.TOOK_OVER, fail(w.ms[0], w.gid, 20))
         w.a.server.start(w.a.eng.port)
         w.a.eng.adminProbe(w.gid)
         assertNull(w.a.store.group(w.gid))
@@ -429,9 +436,9 @@ class GroupSuccessionTest {
     @Test fun twoSuccessorsOnlyOneWins() {
         val w = build(2); val (m1, m2) = w.ms
         w.a.stop(); m2.stop()                      // the second member cannot hear the first announcement
-        assertEquals(GRes.TOOK_OVER, fail(m1, w.gid, 8))
+        assertEquals(GRes.TOOK_OVER, fail(m1, w.gid, 20))
         assertEquals("ann", m1.store.member(w.gid, m2.env.self.id)!!.probe)
-        assertEquals(GRes.TOOK_OVER, fail(m2, w.gid, 10))
+        assertEquals(GRes.TOOK_OVER, fail(m2, w.gid, 24))
         val ga = listOf(m1, m2).filter { it.store.group(w.gid)?.role == "admin" }
         assertEquals(1, ga.size)
         val winner = ga[0]; val loser = if (winner === m1) m2 else m1
@@ -446,7 +453,7 @@ class GroupSuccessionTest {
         assertEquals(GRes.OK, m3.eng.join(w.a.eng.newInvite(w.gid)!!))
         assertEquals(GRes.OK, m3.eng.memberReport(w.gid, false))
         w.a.stop()
-        assertEquals(GRes.TOOK_OVER, fail(m1, w.gid, 8))
+        assertEquals(GRes.TOOK_OVER, fail(m1, w.gid, 20))
         val g3 = m3.store.group(w.gid)!!
         m3.store.putGroup(g3.copy(adminHost = "127.0.0.1", adminPort = m1.eng.port))
         assertEquals(GRes.AUTH, m3.eng.memberReport(w.gid, false))
@@ -524,5 +531,66 @@ class GroupSuccessionTest {
         ts.forEach { it.start() }; ts.forEach { it.join() }
         assertEquals(1, w.a.store.members(w.gid).size)
         assertEquals("", m.store.group(w.gid)!!.lastError)
+    }
+
+    /** Every member's days and the admin's own are copied, encrypted, to the backup admins and come back at takeover. */
+    @Test fun vaultCopiedHiddenAndRestoredAtTakeover() {
+        val w = build(2); val (m1, m2) = w.ms
+        w.a.env.daysByNet["HomeNet"] = listOf(GDay("2026-11-27", 111), GDay("2026-11-28", 222))
+        m2.env.daysByNet["HomeNet"] = listOf(GDay("2026-11-20", 40), GDay("2026-11-28", 2000))
+        assertEquals(GRes.OK, m2.eng.memberReport(w.gid, false))
+        clock.addAndGet(2 * 60_000L)
+        w.a.eng.pushVaults(w.gid, true)
+        val ext = m1.store.group(w.gid)!!.ext
+        assertTrue(ext.contains("\"vault\""))
+        assertFalse(ext.contains("\"M2\"")); assertFalse(ext.contains("\"Admin\""))            // names are not readable on the holder
+        assertFalse(ext.contains("2026-11-28")); assertFalse(ext.contains(m2.store.group(w.gid)!!.keyB64))
+        w.a.stop()
+        assertEquals(GRes.TOOK_OVER, fail(m1, w.gid, 20))
+        assertEquals(2040L, m1.store.days(w.gid, m2.env.self.id).sumOf { it.bytes })
+        assertEquals(333L, m1.store.days(w.gid, w.a.env.self.id).sumOf { it.bytes })
+        assertFalse(m1.store.group(w.gid)!!.ext.contains("\"vault\""))
+    }
+
+    @Test fun nonSuccessorHoldsNoVaultAndLosingRankDropsIt() {
+        val w = build(4)
+        w.a.eng.pushVaults(w.gid, true)
+        assertFalse(w.ms[3].store.group(w.gid)!!.ext.contains("\"vault\""))
+        assertTrue(w.ms[0].store.group(w.gid)!!.ext.contains("\"vault\""))
+        assertEquals(GRes.OK, w.ms[0].eng.memberLeave(w.gid))
+        assertEquals(GRes.OK, w.ms[3].eng.memberReport(w.gid, false))
+        assertEquals(3, GX.o(w.ms[3].store.group(w.gid)!!).optInt("rank"))
+    }
+
+    /** A phone that is off or away only times out. That never counts as the app being removed. */
+    @Test fun timeoutsNeverTriggerTakeover() {
+        val w = build(2); val m1 = w.ms[0]
+        m1.store.putGroup(m1.store.group(w.gid)!!.copy(adminHost = "10.255.255.1", adminPort = 47831))
+        m1.env.host = "10.255.255.7"
+        val ex = GX.o(m1.store.group(w.gid)!!)
+        repeat(8) { clock.addAndGet(12 * 3_600_000L); m1.eng.memberReport(w.gid, false) }
+        val g = m1.store.group(w.gid)!!
+        assertEquals("member", g.role)
+        assertEquals(0, GX.o(g).optInt("fails", 0)); assertEquals(ex.optInt("ep", 1), GX.epoch(g))
+    }
+
+    @Test fun adminHandsOverOnPurposeAndNothingIsLost() {
+        val w = build(2); val (m1, m2) = w.ms
+        w.a.env.daysByNet["HomeNet"] = listOf(GDay("2026-11-28", 555))
+        assertEquals(GRes.OK, w.a.eng.adminLeave(w.gid))
+        assertNull(w.a.store.group(w.gid))
+        val g1 = m1.store.group(w.gid)!!
+        assertEquals("admin", g1.role); assertEquals(2, GX.epoch(g1))
+        assertEquals(555L, m1.store.days(w.gid, w.a.env.self.id).sumOf { it.bytes })
+        assertEquals(2000L, m1.store.days(w.gid, m2.env.self.id).sumOf { it.bytes })
+        m1.eng.adminProbe(w.gid)
+        assertEquals(m1.env.self.id, m2.store.group(w.gid)!!.adminId)
+    }
+
+    @Test fun adminLeaveWithNoOneReachableKeepsTheGroup() {
+        val w = build(1)
+        w.ms[0].stop()
+        assertNotEquals(GRes.OK, w.a.eng.adminLeave(w.gid))
+        assertNotNull(w.a.store.group(w.gid))
     }
 }

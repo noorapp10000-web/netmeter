@@ -153,6 +153,9 @@ interface GEnv {
     /** Try to find the admin again after its address changed; returns host or null. */
     fun findHost(g: GGroup): String?
     fun event(e: GEvent)
+    /** Encrypt bytes for storage on this phone only (hidden successor copy). Default: identity, for tests. */
+    fun vaultSeal(b: ByteArray): ByteArray = b
+    fun vaultOpen(b: ByteArray): ByteArray? = b
 }
 
 sealed class GEvent {
@@ -171,13 +174,14 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
     companion object {
         const val SKEW_MS = 10 * 60_000L
         const val INVITE_TTL_MS = 10 * 60_000L
-        const val MAX_FRAME = 512 * 1024
+        const val MAX_FRAME = 4 * 1024 * 1024
+        const val VAULT_MIN_MS = 60_000L
         const val CONNECT_MS = 2500
         const val IO_MS = 6000
         const val STALE_MS = 45 * 60_000L
         const val PV = 2
         const val MAX_SUCC = 3
-        const val TAKEOVER_MS = 24 * 3_600_000L
+        const val TAKEOVER_MS = 72 * 3_600_000L
         const val TAKEOVER_STEP_MS = 12 * 3_600_000L
         const val NOGROUP_STEP_MS = 10 * 60_000L
         const val MIN_FAILS = 6
@@ -318,18 +322,8 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
 
     /** What a member learns from the admin: the admin epoch, its own successor rank and, for successors, the roster with keys. */
     private fun snapFor(g: GGroup, memberId: String): JSONObject {
-        val succ = succIds(g.gid); val rank = succ.indexOf(memberId) + 1
-        val o = JSONObject().put("ep", GX.epoch(g)).put("rank", rank)
-        if (rank > 0) {
-            val arr = JSONArray()
-            for (m in store.members(g.gid)) {
-                if (m.status != "active" || m.id == memberId) continue
-                arr.put(JSONObject().put("id", m.id).put("name", m.name).put("install", m.installTs).put("joined", m.joinedTs)
-                    .put("key", m.keyB64).put("host", m.host).put("port", m.port))
-            }
-            o.put("snap", JSONObject().put("created", g.createdTs).put("members", arr))
-        }
-        return o
+        val rank = succIds(g.gid).indexOf(memberId) + 1
+        return JSONObject().put("ep", GX.epoch(g)).put("rank", rank)
     }
 
     private fun applySn(g: GGroup, b: JSONObject): GGroup {
@@ -337,7 +331,8 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         if (sn.optInt("ep", 1) < GX.epoch(g)) return g
         return GX.edit(g) { o ->
             o.put("ep", sn.optInt("ep", 1)).put("rank", sn.optInt("rank", 0))
-            val snap = sn.optJSONObject("snap"); if (snap != null) o.put("snap", snap) else o.remove("snap")
+            o.remove("snap")
+            if (sn.optInt("rank", 0) == 0) { o.remove("vault"); o.remove("vts") }
             o.put("un", 0L).put("fails", 0).put("ng", 0L).put("ngn", 0)
         }
     }
@@ -369,7 +364,7 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
             store.putGroup(GGroup(g.gid, "member", g.ssid, aid, aname, remote, port, keep, created, joined, 0L, "", true, JSONObject().put("ep", ep).toString()))
             env.event(GEvent.Superseded(g.gid, aname))
         } else {
-            store.putGroup(GX.edit(g.copy(adminId = aid, adminName = aname, adminHost = remote, adminPort = port, pendingReport = true, lastError = "")) { it.put("ep", ep).put("un", 0L).put("fails", 0).put("ng", 0L).put("ngn", 0).remove("rank"); it.remove("snap") })
+            store.putGroup(GX.edit(g.copy(adminId = aid, adminName = aname, adminHost = remote, adminPort = port, pendingReport = true, lastError = "")) { it.put("ep", ep).put("un", 0L).put("fails", 0).put("ng", 0L).put("ngn", 0).remove("rank"); it.remove("snap"); it.remove("vault"); it.remove("vts") })
             env.event(GEvent.AdminChanged(g.gid, aname, false))
         }
         return JSONObject().put("ok", true)
@@ -388,25 +383,63 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         return true
     }
 
-    private fun takeOver(g: GGroup, snap: JSONObject) {
+    /** The hidden copy this phone holds for the group, opened only at takeover time. */
+    private fun vaultOf(g: GGroup): JSONObject? {
+        val st = GX.o(g).optString("vault")
+        if (st.isEmpty()) return null
+        return try {
+            val pt = env.vaultOpen(GCx.unb64(st)) ?: return null
+            JSONObject(String(gunzip(pt), Charsets.UTF_8))
+        } catch (e: Throwable) { null }
+    }
+
+    private fun gzip(b: ByteArray): ByteArray { val bo = java.io.ByteArrayOutputStream(); java.util.zip.GZIPOutputStream(bo).use { it.write(b) }; return bo.toByteArray() }
+    private fun gunzip(b: ByteArray): ByteArray = java.util.zip.GZIPInputStream(java.io.ByteArrayInputStream(b)).use { it.readBytes() }
+
+    private fun daysOf(a: JSONArray?): List<GDay> {
+        val out = ArrayList<GDay>()
+        if (a == null) return out
+        for (i in 0 until minOf(a.length(), 4000)) {
+            val x = a.optJSONArray(i) ?: continue
+            val d = x.optString(0); val v = x.optLong(1)
+            if (d.length == 10 && v >= 0) out.add(GDay(d, v))
+        }
+        return out
+    }
+
+    private fun takeOver(g: GGroup, snap: JSONObject, probeNow: Boolean = true) {
         val me = env.self(); val ep = GX.epoch(g) + 1; val now = env.now()
+        val oldId = g.adminId; val oldName = g.adminName
         store.deleteGroup(g.gid)
         store.putGroup(GGroup(g.gid, "admin", g.ssid, me.id, me.name, "", 0, g.keyB64, snap.optLong("created", g.createdTs), g.joinedTs, now, "", false,
             JSONObject().put("ep", ep).put("took", now).put("prev", g.adminName).toString()))
         val arr = snap.optJSONArray("members") ?: JSONArray()
         for (i in 0 until arr.length()) {
             val a = arr.optJSONObject(i) ?: continue
-            store.putMember(GMember(g.gid, a.getString("id"), a.optString("name"), a.optLong("install"), a.optLong("joined"), "active", 0L, 0L,
-                a.optString("host"), a.optInt("port"), a.getString("key"), "ann", false, 0L))
+            val id = a.getString("id")
+            if (id == me.id) continue
+            val st = a.optString("status", "active")
+            if (st == "revoked") continue
+            store.putMember(GMember(g.gid, id, a.optString("name"), a.optLong("install"), a.optLong("joined"), st, 0L, 0L,
+                a.optString("host"), a.optInt("port"), a.getString("key"), if (st == "active") "ann" else "", false, a.optLong("left", 0L)))
+            val d = daysOf(a.optJSONArray("days")); if (d.isNotEmpty()) store.upsertDays(g.gid, id, d)
+        }
+        // the old admin stays in the list as a member whose history is kept
+        val adm = snap.optJSONObject("adm")
+        if (adm != null && adm.optString("id").isNotEmpty() && adm.optString("id") != me.id) {
+            store.putMember(GMember(g.gid, adm.getString("id"), adm.optString("name", oldName), adm.optLong("install"), snap.optLong("created", g.createdTs), "left", 0L, now, "", 0, "", "", false, now))
+            val d = daysOf(adm.optJSONArray("days")); if (d.isNotEmpty()) store.upsertDays(g.gid, adm.getString("id"), d)
+        } else if (oldId.isNotEmpty() && oldId != me.id && store.member(g.gid, oldId) == null) {
+            store.putMember(GMember(g.gid, oldId, oldName, 0L, g.createdTs, "left", 0L, now, "", 0, "", "", false, now))
         }
         env.event(GEvent.AdminChanged(g.gid, me.name, true))
-        adminProbe(g.gid)
+        if (probeNow) adminProbe(g.gid)
     }
 
     private fun maybeTakeOver(g: GGroup): Boolean {
         val o = GX.o(g); val rank = o.optInt("rank", 0)
         if (rank !in 1..MAX_SUCC) return false
-        val snap = o.optJSONObject("snap") ?: return false
+        val snap = vaultOf(g) ?: return false
         val now = env.now()
         val un = o.optLong("un", 0); val fails = o.optInt("fails", 0); val ng = o.optLong("ng", 0); val ngn = o.optInt("ngn", 0)
         val slow = un > 0 && fails >= MIN_FAILS && now - un >= TAKEOVER_MS + (rank - 1) * TAKEOVER_STEP_MS
@@ -421,7 +454,9 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         var g = g0.copy(lastError = r.name.lowercase(), pendingReport = true)
         val me = env.localHost()
         val sameNet = me == null || g.adminHost.isEmpty() || GX.sub(me) == GX.sub(g.adminHost)
-        if (sameNet) {
+        // Only evidence that the phone is online but the app is gone counts. A timeout (phone off, away, other Wi-Fi) never does.
+        val evidence = definitive || r == GRes.REFUSED
+        if (sameNet && evidence) {
             val now = env.now()
             g = GX.edit(g) { o ->
                 if (definitive) { if (o.optLong("ng", 0) == 0L) o.put("ng", now); o.put("ngn", o.optInt("ngn", 0) + 1) }
@@ -429,7 +464,7 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
             }
         }
         store.putGroup(g)
-        if (sameNet && maybeTakeOver(g)) return GRes.TOOK_OVER
+        if (sameNet && evidence && maybeTakeOver(g)) return GRes.TOOK_OVER
         return r
     }
 
@@ -445,7 +480,7 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
                 }
                 val arr = b.optJSONArray("days") ?: JSONArray()
                 val days = ArrayList<GDay>()
-                for (i in 0 until minOf(arr.length(), 800)) {
+                for (i in 0 until minOf(arr.length(), 4000)) {
                     val a = arr.optJSONArray(i) ?: continue
                     val d = a.optString(0); val v = a.optLong(1)
                     if (d.length == 10 && v >= 0) days.add(GDay(d, v))
@@ -491,6 +526,29 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
                 return JSONObject().put("ok", true)
             }
             "ping" -> return JSONObject().put("ok", true)
+            "vault" -> {
+                // hidden, encrypted copy of the whole group for a backup admin; never shown, never exposed by any call
+                val raw = try { GCx.unb64(b.optString("v")) } catch (e: Throwable) { return err("bad") }
+                try { gunzip(raw) } catch (e: Throwable) { return err("bad") }
+                synchronized(lockFor(g.gid)) {
+                    val cur = store.group(g.gid) ?: return err("nogroup")
+                    if (cur.role != "member" || aep != 0 && aep < GX.epoch(cur)) return err("stale")
+                    val sealedBytes = env.vaultSeal(raw)
+                    store.putGroup(GX.edit(cur) { it.put("vault", GCx.b64(sealedBytes)).put("vts", env.now()) })
+                }
+                return JSONObject().put("ok", true)
+            }
+            "handover" -> {
+                // the admin is leaving on purpose and picked us
+                synchronized(lockFor(g.gid)) {
+                    val cur = store.group(g.gid) ?: return err("nogroup")
+                    if (cur.role != "member") return err("stale")
+                    val vs = vaultOf(cur) ?: return err("novault")
+                    takeOver(cur, vs, false)
+                }
+                Thread { try { adminProbe(g.gid) } catch (e: Throwable) {} }.also { it.isDaemon = true }.start()
+                return JSONObject().put("ok", true)
+            }
         }
         return JSONObject().put("ok", false).put("err", "bad")
     }
@@ -559,7 +617,69 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
             store.putMember(cur.copy(probe = if (cur.probe == "ann" && r != GRes.OK) "ann" else probeOf(r, cur.probe), lastContact = if (r == GRes.OK) env.now() else cur.lastContact, pendingSync = if (r == GRes.OK) false else cur.pendingSync))
             n++
         }
+        try { pushVaults(gid) } catch (e: Throwable) { }
         return n
+    }
+
+    private val lastVault = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, String>>()
+
+    private fun vaultPayload(g: GGroup): JSONObject {
+        val me = env.self()
+        val arr = JSONArray()
+        for (m in store.members(g.gid)) {
+            if (m.status == "revoked") continue
+            val days = JSONArray(); for (d in store.days(g.gid, m.id)) days.put(JSONArray().put(d.date).put(d.bytes))
+            arr.put(JSONObject().put("id", m.id).put("name", m.name).put("install", m.installTs).put("joined", m.joinedTs).put("status", m.status)
+                .put("left", m.leftTs).put("key", m.keyB64).put("host", m.host).put("port", m.port).put("days", days))
+        }
+        val own = JSONArray(); for (d in env.days(g.ssid, 0L)) own.put(JSONArray().put(d.date).put(d.bytes))
+        return JSONObject().put("created", g.createdTs).put("ep", GX.epoch(g))
+            .put("adm", JSONObject().put("id", me.id).put("name", me.name).put("install", me.installTs).put("days", own))
+            .put("members", arr)
+    }
+
+    /** Admin copies the whole group (every member's days, the admin's own days, roster) to the backup admins. They store it encrypted and hidden. Returns how many accepted. */
+    fun pushVaults(gid: String, force: Boolean = false): Int {
+        val g = store.group(gid) ?: return 0
+        if (g.role != "admin" || env.ssid() != g.ssid) return 0
+        val succ = succIds(gid)
+        if (succ.isEmpty()) return 0
+        val payload = vaultPayload(g).toString().toByteArray(Charsets.UTF_8)
+        val h = GCx.b64(MessageDigest.getInstance("SHA-256").digest(payload))
+        val gz = GCx.b64(gzip(payload))
+        var n = 0
+        for (id in succ) {
+            val m = store.member(gid, id) ?: continue
+            if (m.host.isEmpty() || m.port == 0) continue
+            val k = "$gid|$id"; val last = lastVault[k]
+            if (!force && last != null && (last.second == h || env.now() - last.first < VAULT_MIN_MS)) continue
+            lastVault[k] = env.now() to "pending"
+            try {
+                val key = GCx.unb64(m.keyB64)
+                val body = JSONObject().put("type", "vault").put("ep", GX.epoch(g)).put("v", gz)
+                val resp = call(m.host, m.port, sealed(key, gid, m.id, body))
+                val b = opened(key, gid, m.id, resp)
+                if (b != null && b.optBoolean("ok")) { lastVault[k] = env.now() to h; n++ }
+            } catch (e: Throwable) { }
+        }
+        return n
+    }
+
+    /** The admin leaves on purpose: the first reachable backup admin takes over with all the data. */
+    fun adminLeave(gid: String): GRes {
+        val g = store.group(gid) ?: return GRes.NO_GROUP
+        if (g.role != "admin") return GRes.NO_GROUP
+        if (store.members(gid).none { it.status == "active" }) { store.deleteGroup(gid); return GRes.OK }
+        if (env.ssid() != g.ssid) return GRes.NOT_ON_NETWORK
+        pushVaults(gid, true)
+        var last = GRes.NO_ADDRESS
+        for (id in succIds(gid)) {
+            val m = store.member(gid, id) ?: continue
+            val r = pushToMember(g, m, "handover")
+            if (r == GRes.OK) { store.deleteGroup(gid); lastVault.keys.removeAll { it.startsWith("$gid|") }; return GRes.OK }
+            last = r
+        }
+        return last
     }
 
     fun adminRemove(gid: String, memberId: String): GRes {
@@ -617,7 +737,7 @@ class GEngine(val store: GStore, val env: GEnv, var port: Int = 0) {
         val me = env.self()
         val key = GCx.unb64(g.keyB64)
         val days = JSONArray()
-        for (d in env.days(g.ssid, g.joinedTs)) days.put(JSONArray().put(d.date).put(d.bytes))
+        for (d in env.days(g.ssid, 0L)) days.put(JSONArray().put(d.date).put(d.bytes))
         val body = JSONObject().put("type", "report").put("name", me.name).put("install", me.installTs).put("port", port)
             .put("notify", notify).put("days", days).put("ep", GX.epoch(g))
             .put("adm", JSONObject().put("aid", g.adminId).put("aname", g.adminName).put("host", g.adminHost).put("port", g.adminPort))
