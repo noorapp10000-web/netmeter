@@ -45,6 +45,38 @@ find_tap "Deutsch"; adb exec-out screencap -p > out/s5c_deutsch.png
 find_tap "English"; find_tap "Light"; adb exec-out screencap -p > out/s5d_light.png
 adb logcat -d > out/logcat_settings.txt; grep -E 'FATAL EXCEPTION|Process: com.seif.netmeter' -A25 out/logcat_settings.txt | head -60 > out/settings_crash.txt; adb shell pidof $P > out/settings_pid.txt
 tap $((W*12/100)) $Y; adb exec-out screencap -p > out/s6_overview2.png
+try_tap() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; XY=$(adb exec-out cat /sdcard/u.xml | python3 -c "
+import sys,re
+x=sys.stdin.read()
+m=re.search(r'text=\"$1\"[^>]*bounds=\"\[(\\d+),(\\d+)\]\[(\\d+),(\\d+)\]',x)
+print((int(m.group(1))+int(m.group(3)))//2,(int(m.group(2))+int(m.group(4)))//2) if m else print('')"); if [ -n "$XY" ]; then adb shell input tap $XY; sleep 2; return 0; fi; return 1; }
+tap_first_card() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; XY=$(adb exec-out cat /sdcard/u.xml | python3 -c "
+import sys,re
+x=sys.stdin.read()
+nodes=re.findall(r'<node [^>]*>',x)
+def b(n):
+    m=re.search(r'bounds=\"\[(\\d+),(\\d+)\]\[(\\d+),(\\d+)\]',n); return tuple(map(int,m.groups())) if m else None
+ty=0
+for n in nodes:
+    if 'text=\"Total ' in n: ty=b(n)[3]
+for n in nodes:
+    if 'clickable=\"true\"' in n:
+        bb=b(n)
+        if bb and bb[1]>ty and bb[3]-bb[1]>150 and bb[2]-bb[0]>500:
+            print((bb[0]+bb[2])//2,(bb[1]+bb[3])//2); break")
+ if [ -n "$XY" ]; then adb shell input tap $XY; sleep 2; return 0; fi; return 1; }
+# F1: live speed notification toggle + widget pin (Settings tab is open)
+for i in 1 2 3 4 5 6; do adb shell input swipe $((W/2)) $((H*30/100)) $((W/2)) $((H*75/100)); sleep 0.5; done
+find_tap "Live speed in notification"; sleep 2
+adb exec-out screencap -p > out/f_speed_toggle.png
+find_tap "Add home screen widget"; sleep 3
+adb exec-out screencap -p > out/f_widget_dialog.png
+try_tap "Add to home screen" || try_tap "Add automatically" || try_tap "Add"
+sleep 2
+adb shell input keyevent KEYCODE_HOME; sleep 3
+adb exec-out screencap -p > out/f_home_widget.png
+adb shell am start -n $P/.MainActivity; sleep 3
+adb shell dumpsys notification --noredact | grep -B2 -A10 "id=41" > out/f_speed_notif_idle.txt
 # Known-transfer accuracy test: 100 MB (104857600 B) and 300 MB from host
 cat > srv.py <<'PYEOF'
 import socket
@@ -67,12 +99,29 @@ adb exec-out screencap -p > out/acc0.png
 NCPID=$!
 sleep 10; adb exec-out screencap -p > out/speed1.png; dump > out/speed1.txt
 sleep 5; adb exec-out screencap -p > out/speed2.png; dump > out/speed2.txt
+adb shell cmd statusbar expand-notifications; sleep 2
+adb exec-out screencap -p > out/f_shade.png
+adb shell dumpsys notification --noredact | grep -B2 -A14 "id=41" > out/f_speed_notif.txt
+adb shell cmd statusbar collapse; sleep 1
 wait $NCPID
 adb shell am start -n $P/.MainActivity; sleep 20
 adb shell cat /proc/net/dev | grep wlan0 > out/procnet_after.txt
 echo "AFTER_1500000000_BYTES_PAYLOAD" >> out/acc.txt; dump >> out/acc.txt
 adb exec-out screencap -p > out/acc1.png
 adb shell dumpsys netstats | grep -i "wlan\|ident=" | head -5 >> out/acc.txt
+# F2: networks comparison, apps limit, share card
+adb shell am start -n $P/.MainActivity; sleep 3
+tap $((W*37/100)) $Y; sleep 2; adb exec-out screencap -p > out/f_networks.png
+tap $((W*62/100)) $Y; sleep 2; adb exec-out screencap -p > out/f_apps.png
+tap_first_card; adb exec-out screencap -p > out/f_limit_dialog.png
+try_tap "100 MB"; sleep 8
+adb exec-out screencap -p > out/f_apps_limit.png
+adb shell dumpsys notification --noredact | grep -B2 -A12 "limit" > out/f_limit_notif.txt
+tap $((W*12/100)) $Y; sleep 2
+try_tap "Share stats"; sleep 4
+adb exec-out screencap -p > out/f_share_chooser.png
+adb exec-out cat /sdcard/Android/data/$P/files/netmeter_stats.png > out/share_card.png
+adb shell input keyevent KEYCODE_BACK; sleep 1
 # open calendar: tap Custom chip area (scrolled row); best effort
 adb shell dumpsys alarm | grep -B1 -A4 $P > out/b_alarm.txt
 adb shell dumpsys notification | grep -A3 "pkg=$P" > out/b_notif.txt

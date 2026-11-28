@@ -36,6 +36,7 @@ class App : Application() {
         try { Lang.load(this) } catch (e: Throwable) {}
         try { Scheduler.setup(this) } catch (e: Throwable) {}
         Notifs.schedule(this)
+        SpeedService.apply(this)
     }
 }
 
@@ -71,7 +72,7 @@ object Collector {
 
     fun collect(ctx: Context, stamp: Long? = null) {
         synchronized(lock) {
-            try { doCollect(ctx.applicationContext, stamp); Notifs.checkLimits(ctx.applicationContext) } catch (e: Throwable) { Log.e("NetMeter", "collect failed", e) }
+            try { doCollect(ctx.applicationContext, stamp); Notifs.checkLimits(ctx.applicationContext); AppLimits.check(ctx.applicationContext); NmWidget.update(ctx.applicationContext) } catch (e: Throwable) { Log.e("NetMeter", "collect failed", e) }
         }
     }
 
@@ -209,6 +210,7 @@ class BootReceiver : BroadcastReceiver() {
         Lang.load(context)
         Scheduler.setup(context)
         Notifs.schedule(context)
+        SpeedService.apply(context)
         val pending = goAsync()
         thread {
             try { Collector.collect(context) } finally { pending.finish() }

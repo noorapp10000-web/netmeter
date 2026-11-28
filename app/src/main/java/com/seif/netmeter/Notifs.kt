@@ -69,6 +69,8 @@ object Notifs {
     fun limitDayMb(ctx: Context) = ctx.getSharedPreferences("nm", Context.MODE_PRIVATE).getInt("limit_day", 0)
     fun limitMonthMb(ctx: Context) = ctx.getSharedPreferences("nm", Context.MODE_PRIVATE).getInt("limit_month", 0)
 
+    fun postPublic(ctx: Context, id: Int, title: String, text: String) = post(ctx, id, title, text)
+
     private fun post(ctx: Context, id: Int, title: String, text: String) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

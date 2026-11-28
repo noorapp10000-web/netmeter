@@ -421,8 +421,8 @@ fun FilterChip(
 }
 
 @Composable
-fun AppItem(a: AppRow, total: Long) {
-    Card {
+fun AppItem(a: AppRow, total: Long, limitMb: Int = 0, onClick: () -> Unit = {}) {
+    Card(onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (a.icon != null) {
                 Image(a.icon, null, Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
@@ -445,6 +445,10 @@ fun AppItem(a: AppRow, total: Long) {
         }
         Spacer(Modifier.height(12.dp))
         Progress(a.total.toFloat() / total.coerceAtLeast(1), Accent)
+        if (limitMb > 0) {
+            Spacer(Modifier.height(8.dp))
+            Text(String.format(Lang.locale(), t("Daily limit: %s"), limLabel(limitMb)), style = MaterialTheme.typography.labelMedium, color = MobileColor)
+        }
     }
 }
 
@@ -483,6 +487,17 @@ fun Overview(vm: MainVM, askLocation: () -> Unit, goNetworks: () -> Unit, goApps
         item { PeriodBar(vm) }
         item { LocationBanner(vm, askLocation) }
         item { Hero(vm) }
+        item {
+            val sctx = LocalContext.current
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                .clickable { ShareCard.share(sctx, vm.data, vm.period.title()) }.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Share, null, tint = Accent)
+                Spacer(Modifier.width(10.dp))
+                Text(t("Share stats"), style = MaterialTheme.typography.titleMedium)
+            }
+        }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 InsightCard(Modifier.weight(1f), Icons.Rounded.Speed, t("Daily average"), Fmt.bytes(d.avg))
@@ -528,6 +543,7 @@ fun NetworksTab(vm: MainVM, open: (String) -> Unit) {
         item { Header(t("Networks"), t("Tap a network to see its apps")) }
         item { PeriodBar(vm) }
         if (d.nets.isEmpty()) item { EmptyNote() }
+        if (d.nets.isNotEmpty()) item { CompareCard(d.nets, tot) }
         items(d.nets) { n -> NetItem(n, tot) { open(n.key) } }
     }
 }
@@ -537,7 +553,13 @@ fun AppsTab(vm: MainVM) {
     val d = vm.data
     val tot = d.apps.sumOf { it.total }
     var query by remember { mutableStateOf("") }
+    val actx = LocalContext.current
+    var lims by remember { mutableStateOf(AppLimits.all(actx)) }
+    var editing by remember { mutableStateOf<AppRow?>(null) }
     val shownApps = if (query.isBlank()) d.apps else d.apps.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    editing?.let { ea ->
+        AppLimitDialog(ea, lims[ea.uid] ?: 0, onPick = { mb -> AppLimits.set(actx, ea.uid, mb); lims = AppLimits.all(actx); editing = null; Collector.collect(actx) }, onDismiss = { editing = null })
+    }
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -562,7 +584,51 @@ fun AppsTab(vm: MainVM) {
         }
         if (d.apps.isEmpty()) item { EmptyNote() }
         else if (shownApps.isEmpty()) item { Text(t("No apps found"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        items(shownApps) { a -> AppItem(a, tot) }
+        items(shownApps) { a -> AppItem(a, tot, lims[a.uid] ?: 0) { editing = a } }
+    }
+}
+
+@Composable
+fun AppLimitDialog(a: AppRow, current: Int, onPick: (Int) -> Unit, onDismiss: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
+        title = { Text(iso(a.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column {
+                Text(t("Daily limit for this app"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
+                Text(t("You get an alert at 90% and 100%. The app is not blocked."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(12.dp))
+                LimitChips(current, listOf(0, 100, 500, 1000, 2000, 5000), onPick)
+            }
+        },
+    )
+}
+
+@Composable
+fun CompareCard(nets: List<NetRow>, total: Long) {
+    val cols = listOf(Color(0xFF2DD4BF), Color(0xFFFFA24C), Color(0xFF6C8CFF), Color(0xFFFF5C7A), Color(0xFFB57CFF), Color(0xFF8BD450))
+    val sorted = nets.sortedByDescending { it.total }
+    Card {
+        Text(t("Compare networks"), style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth().height(16.dp).clip(RoundedCornerShape(8.dp))) {
+            sorted.forEachIndexed { i, n ->
+                Box(Modifier.weight(n.total.toFloat().coerceAtLeast(1f)).fillMaxHeight().background(cols[i % cols.size]))
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        sorted.forEachIndexed { i, n ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).clip(CircleShape).background(cols[i % cols.size]))
+                Spacer(Modifier.width(10.dp))
+                Text(iso(n.name), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+                Text(Math.round(n.total * 100f / total.coerceAtLeast(1)).toString() + "%", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.width(10.dp))
+                Text(Fmt.bytes(n.total), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
 
@@ -625,6 +691,25 @@ fun SettingsTab(vm: MainVM) {
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+            }
+        }
+        item {
+            var spd by remember { mutableStateOf(SpeedService.enabled(ctx)) }
+            Card(onClick = { spd = !spd; SpeedService.set(ctx, spd) }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t("Live speed in notification"), style = MaterialTheme.typography.titleMedium)
+                        Text(t("Shows download and upload speed in an always-on notification."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(checked = spd, onCheckedChange = { spd = it; SpeedService.set(ctx, it) })
+                }
+            }
+        }
+        item {
+            Card(onClick = { NmWidget.requestPin(ctx) }) {
+                Text(t("Add home screen widget"), style = MaterialTheme.typography.titleMedium)
+                Text(t("Shows today's usage on your home screen."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         item { SectionTitle(t("Daily data limit")) }

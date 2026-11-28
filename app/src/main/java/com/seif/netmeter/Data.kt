@@ -93,6 +93,8 @@ object Repo {
         else -> key
     }
 
+    fun appLabel(ctx: Context, uid: Int): String = appInfo(ctx, uid).first
+
     private fun appInfo(ctx: Context, uid: Int): Pair<String, ImageBitmap?> {
         when (uid) {
             -4 -> return t("Removed apps") to null
