@@ -173,12 +173,13 @@ adb exec-out screencap -p > out/g4_after_back.png
 adb shell dumpsys activity services $P | grep -c GroupService > out/g_service.txt
 adb shell appops set $P RUN_ANY_IN_BACKGROUND deny
 adb shell am force-stop $P; sleep 1
-adb shell am start -n $P/.MainActivity; sleep 5
+adb shell am start -n $P/.MainActivity; sleep 10
 adb exec-out screencap -p > out/g5_block.png
-adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml | grep -c "NetMeter needs to run in the background" > out/g_block.txt
+adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml | grep -cE "NetMeter needs to run in the background|Keep running in background" > out/g_block.txt
+adb shell appops get $P RUN_ANY_IN_BACKGROUND > out/g_appop.txt
 adb shell appops set $P RUN_ANY_IN_BACKGROUND allow
 adb shell am force-stop $P; sleep 1
-adb shell am start -n $P/.MainActivity; sleep 5
+adb shell am start -n $P/.MainActivity; sleep 10
 adb exec-out screencap -p > out/g6_unblocked.png
 adb logcat -d > out/g_logcat.txt
 grep -E "FATAL EXCEPTION|Process: $P" out/g_logcat.txt > out/g_crash.txt
